@@ -1,5 +1,5 @@
 // Stash service worker: network-first so updates show up, cache fallback so it works offline.
-const CACHE = 'stash-v1';
+const CACHE = 'stash-v2';
 const FILES = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/main.js', 'js/ui.js', 'js/data.js', 'js/screens.js', 'js/sheets.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

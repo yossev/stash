@@ -71,13 +71,17 @@ export const PAY_SCHEDULES = {
   weekly: 'Every week',
 };
 
+export const PAYDAY_DEFAULTS = { label: 'Payday', emoji: '💼', schedule: 'monthly', dayOfMonth: 1, anchorDate: new Date().toISOString(),
+  hour: 9, amount: 0, moveOffWeekends: true, accountID: null };
+
+export const INCOME_KINDS = [['💼', 'Job'], ['🎓', 'BAföG'], ['👪', 'Family'], ['🏆', 'Scholarship'], ['💸', 'Side hustle'], ['🏠', 'Benefits'], ['💰', 'Other']];
+
 // ---------- Store ----------
 
 export function emptyData() {
   return {
     accounts: [], transactions: [], budgets: [], bills: [], goals: [], ious: [],
-    payday: { label: 'Payday', schedule: 'monthly', dayOfMonth: 1, anchorDate: new Date().toISOString(),
-              hour: 9, amount: 0, moveOffWeekends: true, accountID: null },
+    paydays: [],
     settings: { name: '', currency: 'EUR', hideBalances: false, onboarded: false, pinHash: null, haptics: true },
   };
 }
@@ -90,19 +94,29 @@ export const store = {
     this.listeners.forEach(fn => fn());
   },
   subscribe(fn) { this.listeners.add(fn); },
-  replace(d) { this.data = Object.assign(emptyData(), d); this.save(); },
+  replace(d) { this.data = normalize(d); this.save(); },
 };
 
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const d = JSON.parse(raw);
-      const base = emptyData();
-      return { ...base, ...d, payday: { ...base.payday, ...d.payday }, settings: { ...base.settings, ...d.settings } };
+      return normalize(JSON.parse(raw));
     }
   } catch (e) { console.warn(e); }
   return emptyData();
+}
+
+// Fills in defaults and upgrades older saved data (e.g. the single `payday` → `paydays` list).
+function normalize(d) {
+  const base = emptyData();
+  const out = { ...base, ...d, settings: { ...base.settings, ...d.settings } };
+  if (!Array.isArray(d.paydays)) {
+    out.paydays = d.payday ? [{ ...PAYDAY_DEFAULTS, ...d.payday, id: uid(), emoji: '💼' }] : [];
+  }
+  delete out.payday;
+  out.paydays = out.paydays.map(p => ({ ...PAYDAY_DEFAULTS, ...p }));
+  return out;
 }
 
 const D = () => store.data;
@@ -229,7 +243,8 @@ function monthlyPayDate(s, inMonth) {
   return d;
 }
 
-export function nextPayday(s = D().payday, now = new Date()) {
+// Next / previous payout of one income source.
+export function nextPayFor(s, now = new Date()) {
   if (s.schedule === 'monthly' || s.schedule === 'lastWorkingDay') {
     for (let o = -1; o < 14; o++) {
       const c = monthlyPayDate(s, new Date(now.getFullYear(), now.getMonth() + o, 1));
@@ -244,19 +259,44 @@ export function nextPayday(s = D().payday, now = new Date()) {
   return d;
 }
 
-export function previousPayday(s = D().payday, now = new Date()) {
-  const n = nextPayday(s, now);
+export function prevPayFor(s, now = new Date()) {
+  const n = nextPayFor(s, now);
   if (s.schedule === 'weekly') return addDays(n, -7);
   if (s.schedule === 'biweekly') return addDays(n, -14);
   return monthlyPayDate(s, new Date(n.getFullYear(), n.getMonth() - 1, 1));
 }
+
+export const hasPayday = () => D().paydays.length > 0;
+
+// Every income source with its next payout, soonest first.
+export const upcomingIncome = (now = new Date()) =>
+  D().paydays.map(src => ({ src, date: nextPayFor(src, now) })).sort((a, b) => a.date - b.date);
+
+// Soonest next payout across all income sources (first of next month if none are set up).
+export function nextPayday(now = new Date()) {
+  const u = upcomingIncome(now);
+  return u.length ? u[0].date : new Date(now.getFullYear(), now.getMonth() + 1, 1, 9);
+}
+// The income source(s) paying out on that soonest date.
+export function nextPaydaySources(now = new Date()) {
+  const u = upcomingIncome(now);
+  return u.filter(x => isSameDay(x.date, u[0]?.date));
+}
+// Most recent payout across all sources.
+export function previousPayday(now = new Date()) {
+  if (!hasPayday()) return new Date(now.getFullYear(), now.getMonth(), 1);
+  return new Date(Math.max(...D().paydays.map(s => prevPayFor(s, now))));
+}
+
+const PAY_FACTOR = { monthly: 1, lastWorkingDay: 1, biweekly: 26 / 12, weekly: 52 / 12 };
+export const monthlyIncome = () => D().paydays.reduce((t, s) => t + s.amount * (PAY_FACTOR[s.schedule] || 1), 0);
 
 export const daysUntilPayday = () => Math.max(dayDiff(new Date(), nextPayday()), 0);
 export function payCycleProgress() {
   const p = previousPayday(), n = nextPayday();
   return Math.min(Math.max((Date.now() - p) / (n - p), 0), 1);
 }
-export const isPaydayToday = () => { const p = previousPayday(); return isSameDay(p, new Date()) && p <= new Date(); };
+export const isPaydayToday = () => D().paydays.some(s => { const p = prevPayFor(s); return isSameDay(p, new Date()) && p <= new Date(); });
 export const billsBeforePayday = () => D().bills.filter(b => new Date(b.nextDue) <= nextPayday()).sort((a, b) => new Date(a.nextDue) - new Date(b.nextDue));
 export const billsBeforePaydayTotal = () => billsBeforePayday().reduce((s, b) => s + b.amount, 0);
 export const safeToSpendPerDay = () => (totalBalance() - billsBeforePaydayTotal()) / Math.max(daysUntilPayday(), 1);
@@ -338,7 +378,7 @@ export function insights() {
     if (c < -0.05) out.push({ emoji: '📉', tint: '#33db8c', title: `Spending is down ${Math.round(-c * 100)}%`, detail: `You've spent ${nd(then - now)} less than this time last month.` });
     else if (c > 0.05) out.push({ emoji: '📈', tint: '#ff9933', title: `Spending is up ${Math.round(c * 100)}%`, detail: `That's ${nd(now - then)} more than this time last month.` });
   }
-  if (D().accounts.length && daysUntilPayday() > 0) {
+  if (D().accounts.length && hasPayday() && daysUntilPayday() > 0) {
     const p = projectedAtPayday();
     if (p >= 0) out.push({ emoji: '✅', tint: '#33db8c', title: "You'll make it to payday", detail: `At your usual pace you'll still have about ${nd(p)} left.` });
     else out.push({ emoji: '⚠️', tint: '#ff5c66', title: 'Heads up: tight month', detail: `At your usual pace you'll be ${nd(-p)} short. Try to keep it under ${nd(Math.max(safeToSpendPerDay(), 0))}/day.` });
@@ -403,7 +443,11 @@ export function loadSampleData() {
     });
 
   const nextPay = addDays(new Date(), 13);
-  d.payday = { label: 'Werkstudent salary', schedule: 'monthly', dayOfMonth: nextPay.getDate(), anchorDate: new Date().toISOString(), hour: 9, amount: 780, moveOffWeekends: true, accountID: main.id };
+  const famPay = addDays(new Date(), 15);
+  d.paydays = [
+    { ...PAYDAY_DEFAULTS, id: uid(), label: 'Werkstudent salary', emoji: '💼', dayOfMonth: nextPay.getDate(), amount: 780, accountID: main.id },
+    { ...PAYDAY_DEFAULTS, id: uid(), label: 'From Mum & Dad', emoji: '👪', dayOfMonth: famPay.getDate(), hour: 8, amount: 250, moveOffWeekends: false, accountID: main.id },
+  ];
   d.budgets = [['groceries', 180], ['eatingOut', 60], ['entertainment', 50], ['coffee', 15], ['shopping', 60]].map(([category, limit]) => ({ id: uid(), category, limit }));
   const fut = n => addDays(startOfDay(new Date()), n).toISOString();
   d.bills = [

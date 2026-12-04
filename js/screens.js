@@ -146,15 +146,22 @@ app.views.home = {
       </div>
 
       <div class="section">
+        ${!M.hasPayday() ? `
+        <button class="card pay-mini tap" data-act="sheet" data-sheet="payday">
+          <div class="income-emoji" style="width:64px;height:64px;font-size:30px">💸</div>
+          <div class="grow"><div style="font-weight:750;font-size:16px">Set up your payday</div>
+            <div class="muted small" style="margin-top:3px">Add your income to get a countdown and a daily budget.</div></div>
+          <span class="muted">${icon('chevronR', 18)}</span>
+        </button>` : `
         <button class="card pay-mini tap" data-act="tab" data-tab="payday">
           ${ring(M.payCycleProgress(), 64, 7, ['#6b66ff', '#00c7ff'], `<b style="font-size:20px">${days}</b>`)}
           <div class="grow">
             <div style="font-weight:750;font-size:16px" class="ellipsis">${days === 0 ? 'Payday is today 🎉' : `${days} day${days === 1 ? '' : 's'} until payday`}</div>
             <div class="num" style="font-family:ui-monospace,Menlo,monospace;font-size:13px;font-weight:600;color:var(--accent-2);margin:3px 0" data-cd="short"></div>
-            <div class="muted small">Safe to spend: ${money(Math.max(M.safeToSpendPerDay(), 0), { decimals: false })}/day</div>
+            <div class="muted small ellipsis">${esc(M.nextPaydaySources().map(x => x.src.label).join(' + '))} · Safe: ${money(Math.max(M.safeToSpendPerDay(), 0), { decimals: false })}/day</div>
           </div>
           <span class="muted">${icon('chevronR', 18)}</span>
-        </button>
+        </button>`}
       </div>
 
       <div class="section">
@@ -363,28 +370,69 @@ app.views.category = {
 
 // ---------- Payday ----------
 
+const schedText = src => {
+  const n = src.dayOfMonth, th = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th';
+  if (src.schedule === 'monthly') return `Monthly on the ${n}${th}`;
+  if (src.schedule === 'lastWorkingDay') return 'Last working day';
+  return src.schedule === 'weekly' ? 'Every week' : 'Every 2 weeks';
+};
+
 app.views.payday = {
   title: () => 'Payday',
-  right: () => `<button class="nav-icon tap" data-act="sheet" data-sheet="payday">${icon('sliders', 19)}</button>`,
+  right: () => `<button class="nav-icon tap" data-act="sheet" data-sheet="payday">${icon('plus', 20)}</button>`,
   render() {
-    const pd = D().payday, next = M.nextPayday(), proj = M.projectedAtPayday(), ok = proj >= 0;
+    if (!M.hasPayday()) return `
+      <div class="card" style="text-align:center;padding:34px 20px">
+        <div style="font-size:52px">💸</div>
+        <div style="font-size:20px;font-weight:750;margin-top:10px">When does money come in?</div>
+        <div class="muted" style="margin-top:6px;line-height:1.45">Add your salary, BAföG, money from family or anything else that pays you regularly. Stash counts down to the next one.</div>
+        <button class="pill-btn tap" style="margin-top:20px;width:100%" data-act="sheet" data-sheet="payday">Add income</button>
+      </div>`;
+    const next = M.nextPayday(), proj = M.projectedAtPayday(), ok = proj >= 0;
+    const nextSrcs = M.nextPaydaySources();
+    const nextAmount = nextSrcs.reduce((t, x) => t + x.src.amount, 0);
     const safe = Math.max(M.safeToSpendPerDay(), 0), left = safe - M.spentToday();
     const bills = M.billsBeforePayday();
     const prev = M.previousPayday();
     const spentCycle = M.spent({ start: prev, end: new Date(Math.max(Date.now(), prev)) });
     const cp = M.countdownParts(next);
     const nd = v => money(v, { decimals: false });
+    const days = M.daysUntilPayday();
+    const upcoming = M.upcomingIncome();
     return `
       <div class="card" style="display:flex;flex-direction:column;align-items:center;gap:22px;padding:24px 16px">
         ${ring(M.payCycleProgress(), 230, 18, ['#6b66ff', '#00c7ff', '#33db8c'],
-          `<div class="num" style="font-size:64px;font-weight:750;line-height:1">${M.daysUntilPayday()}</div><div class="muted" style="font-weight:550;margin-top:4px">${M.daysUntilPayday() === 0 ? 'payday today' : M.daysUntilPayday() === 1 ? 'day to go' : 'days to go'}</div>`)}
+          `<div class="num" style="font-size:64px;font-weight:750;line-height:1">${days}</div><div class="muted" style="font-weight:550;margin-top:4px">${days === 0 ? 'payday today' : days === 1 ? 'day to go' : 'days to go'}</div>`)}
         <div class="countdown-units">
           ${['d', 'h', 'm', 's'].map((u, i) => `<div><b data-cd="${u}">${String(cp[u]).padStart(2, '0')}</b><span>${['days', 'hours', 'mins', 'secs'][i]}</span></div>`).join('')}
         </div>
         <div style="text-align:center">
-          <div style="font-size:18px;font-weight:750">${esc(pd.label)}</div>
+          <div style="font-size:18px;font-weight:750">${nextSrcs.map(x => `${x.src.emoji} ${esc(x.src.label)}`).join(' + ')}</div>
           <div class="muted small" style="margin-top:3px">${next.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</div>
-          ${pd.amount > 0 ? `<div class="pos num" style="font-size:21px;font-weight:750;margin-top:8px">+ ${money(pd.amount)}</div>` : ''}
+          ${nextAmount > 0 ? `<div class="pos num" style="font-size:21px;font-weight:750;margin-top:8px">+ ${money(nextAmount)}</div>` : ''}
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row" style="justify-content:space-between">
+          <b style="font-size:17px">Your income</b>
+          ${M.monthlyIncome() > 0 ? `<span class="muted small num">≈ ${nd(M.monthlyIncome())} / month</span>` : ''}
+        </div>
+        <div class="stack" style="margin-top:12px">${upcoming.map(({ src, date }) => {
+          const d = Math.max(M.dayDiff(new Date(), date), 0);
+          return `
+          <button class="row tap income-row" data-act="sheet" data-sheet="payday" data-id="${src.id}">
+            <div class="income-emoji">${src.emoji}</div>
+            <div class="grow" style="min-width:0">
+              <div style="font-weight:650" class="ellipsis">${esc(src.label)}</div>
+              <div class="muted small ellipsis">${schedText(src)}</div>
+            </div>
+            <div style="text-align:right;flex:none">
+              ${src.amount > 0 ? `<b class="num pos">+${nd(src.amount)}</b>` : ''}
+              <div class="small" style="color:var(--accent-2);font-weight:600">${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}</div>
+            </div>
+            <span class="muted">${icon('chevronR', 16)}</span>
+          </button>`; }).join('')}
+          <button class="add-row tap" data-act="sheet" data-sheet="payday">${icon('plus', 16)} Add income</button>
         </div>
       </div>
       <div class="card row section" style="margin-top:14px;border-color:${hexA(ok ? '#33db8c' : '#ff5c66', 0.35)}">
@@ -412,7 +460,7 @@ app.views.payday = {
         <div style="margin:12px 0 8px">${progress(M.payCycleProgress(), '#00c7ff', 10)}</div>
         <div class="row muted small" style="justify-content:space-between;font-weight:600">
           <span>${prev.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span><span>${Math.round(M.payCycleProgress() * 100)}% through</span><span>${next.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span></div>
-        <div style="margin-top:12px;font-weight:550">Spent since last payday: <span class="num">${money(spentCycle)}</span></div>
+        <div style="margin-top:12px;font-weight:550">Spent since last payout: <span class="num">${money(spentCycle)}</span></div>
       </div>`;
   },
 };

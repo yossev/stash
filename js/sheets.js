@@ -165,18 +165,35 @@ app.actions['delete-account'] = d => {
 // ---------- Payday ----------
 
 app.sheets.payday = {
-  init() { const p = D().payday; return { ...p, amount: editText(p.amount), anchorDate: toDateInput(p.anchorDate), accountID: p.accountID ?? '' }; },
-  title: () => 'Payday settings',
+  init(p) {
+    const src = p.id ? D().paydays.find(x => x.id === p.id) : null;
+    const base = src || { ...M.PAYDAY_DEFAULTS, label: '', dayOfMonth: new Date().getDate(), accountID: D().accounts[0]?.id ?? null };
+    return { ...base, existing: !!src, amount: editText(base.amount), anchorDate: toDateInput(base.anchorDate), accountID: base.accountID ?? '' };
+  },
+  title: s => s.existing ? 'Edit income' : 'New income',
+  canSave: s => s.label.trim().length > 0 || parseMoney(s.amount) > 0,
+  onSet(s, key) {
+    // Picking a type fills in a name if you haven't typed one.
+    if (key === 'emoji') {
+      const kind = M.INCOME_KINDS.find(([e]) => e === s.emoji);
+      const names = M.INCOME_KINDS.map(([, n]) => n);
+      if (kind && (!s.label.trim() || names.includes(s.label))) s.label = kind[1];
+    }
+  },
+  mount: (body, s) => { if (!s.existing) focusAmount(body); },
   render(s) {
-    const preview = M.nextPayday({ ...s, dayOfMonth: +s.dayOfMonth, hour: +s.hour, anchorDate: new Date(s.anchorDate + 'T00:00') });
+    const preview = M.nextPayFor({ ...s, dayOfMonth: +s.dayOfMonth, hour: +s.hour, anchorDate: new Date(s.anchorDate + 'T00:00') });
     return `
-      <div class="form-label">Payout</div>
+      ${amountField('amount', s.amount, '#33db8c')}
+      <div class="muted small" style="text-align:center;margin-top:-6px">each payout</div>
+      <div><div class="form-label">Type</div>
+        <div class="income-kinds">${M.INCOME_KINDS.map(([e, n]) =>
+          `<button class="chip tap ${s.emoji === e ? 'on' : ''}" data-act="set" data-key="emoji" data-value="${e}">${e} ${n}</button>`).join('')}</div></div>
       <div class="form">
         ${field('Name', textInput('label', s.label, 'Salary, BAföG…'))}
-        ${field('Amount', moneyInput('amount', s.amount))}
         ${field('Goes into', select('accountID', accountOptions(), s.accountID))}
       </div>
-      <div class="form-label">Schedule</div>
+      <div class="form-label section">Schedule</div>
       <div class="form">
         ${field('Repeats', select('schedule', Object.entries(PAY_SCHEDULES), s.schedule, true))}
         ${s.schedule === 'monthly' ? field('Day of month', select('dayOfMonth', Array.from({ length: 31 }, (_, i) => [i + 1, `${i + 1}.`]), s.dayOfMonth, true)) +
@@ -185,13 +202,16 @@ app.sheets.payday = {
         ${field('Arrives around', select('hour', Array.from({ length: 24 }, (_, i) => [i, `${pad(i)}:00`]), s.hour, true))}
       </div>
       <div class="card row"><div style="font-size:24px">📅</div><div class="grow"><div class="muted small">Next payout</div>
-        <b>${preview.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</b></div></div>`;
+        <b>${preview.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</b></div></div>
+      ${s.existing ? `<button class="danger-btn tap" data-act="delete-item" data-list="paydays" data-id="${s.id}">Delete income</button>` : ''}`;
   },
   save(s) {
-    D().payday = { label: s.label.trim() || 'Payday', schedule: s.schedule, dayOfMonth: +s.dayOfMonth, hour: +s.hour,
+    const src = { id: s.id || uid(), label: s.label.trim() || 'Payday', emoji: s.emoji, schedule: s.schedule, dayOfMonth: +s.dayOfMonth, hour: +s.hour,
       anchorDate: new Date(s.anchorDate + 'T00:00').toISOString(), amount: parseMoney(s.amount),
       moveOffWeekends: !!s.moveOffWeekends, accountID: s.accountID || null };
-    toast('Payday updated');
+    const list = D().paydays, i = list.findIndex(x => x.id === src.id);
+    if (i >= 0) list[i] = src; else list.push(src);
+    toast(i >= 0 ? 'Income updated' : 'Income added', src.emoji);
   },
 };
 

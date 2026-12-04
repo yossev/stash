@@ -63,7 +63,7 @@ app.afterRender = (root, key) => {
 let lastNext = 0;
 function tickCountdown(root = document, immediate = false) {
   const next = M.nextPayday();
-  if (lastNext && next.getTime() !== lastNext && !immediate) {
+  if (lastNext && next.getTime() !== lastNext && !immediate && M.hasPayday()) {
     // Payday just happened.
     lastNext = next.getTime();
     rerenderAll();
