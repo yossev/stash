@@ -1,0 +1,50 @@
+// Stash — colour themes. Each theme sets the CSS variables in app.css; extra per-theme touches live in app.css under [data-theme].
+
+const base = {
+  stroke: 'rgba(255, 255, 255, 0.07)', text: '#fff', 'text-2': 'rgba(255, 255, 255, 0.55)', 'text-3': 'rgba(255, 255, 255, 0.32)',
+  'on-accent': '#fff', glow: '1', font: 'ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+};
+
+export const THEMES = {
+  stash:    { name: 'Stash',        emoji: '💜', bg: '#09090e', surface: '#17171f', 'surface-hi': '#21212b', accent: '#6b66ff', 'accent-2': '#00c7ff', pos: '#33db8c', neg: '#ff5c66' },
+  neon:     { name: 'Cyberpunk',    emoji: '🌆', bg: '#07040f', surface: '#130b22', 'surface-hi': '#1e1133', accent: '#ff2a6d', 'accent-2': '#05d9e8', pos: '#00ff9f', neg: '#ff4d4d',
+              stroke: 'rgba(255, 42, 109, 0.16)', text: '#f4f0ff', 'text-2': 'rgba(214, 200, 255, 0.62)', 'text-3': 'rgba(214, 200, 255, 0.34)' },
+  harvest:  { name: 'Cozy Farm',    emoji: '🌾', bg: '#1b140d', surface: '#2a1f14', 'surface-hi': '#3a2b1b', accent: '#6abe30', 'accent-2': '#f6c344', pos: '#8bd14b', neg: '#e4572e',
+              stroke: 'rgba(255, 220, 160, 0.10)', text: '#fff6e5', 'text-2': 'rgba(255, 236, 200, 0.6)', 'text-3': 'rgba(255, 236, 200, 0.34)', 'on-accent': '#1b140d' },
+  matte:    { name: 'Matte Bat',    emoji: '🦇', bg: '#0a0a0b', surface: '#141416', 'surface-hi': '#1d1d20', accent: '#f2c230', 'accent-2': '#e0b422', pos: '#8fc98f', neg: '#d9534f',
+              stroke: 'rgba(255, 255, 255, 0.06)', text: '#ededed', 'text-2': 'rgba(237, 237, 237, 0.5)', 'text-3': 'rgba(237, 237, 237, 0.28)', 'on-accent': '#0a0a0b', glow: '0' },
+  synth:    { name: 'Synthwave',    emoji: '🌅', bg: '#12081c', surface: '#1e1030', 'surface-hi': '#2a1742', accent: '#ff3cac', 'accent-2': '#ffb347', pos: '#4dffb5', neg: '#ff4f6d' },
+  ocean:    { name: 'Deep Ocean',   emoji: '🌊', bg: '#03111a', surface: '#0a1f2c', 'surface-hi': '#12303f', accent: '#0096c7', 'accent-2': '#48e5c2', pos: '#3ddc97', neg: '#ff6b6b' },
+  forest:   { name: 'Forest',       emoji: '🌲', bg: '#0a120d', surface: '#131f17', 'surface-hi': '#1c2c21', accent: '#3fa86b', 'accent-2': '#a7d676', pos: '#7ddc8a', neg: '#e86a5a', 'on-accent': '#06140b' },
+  ember:    { name: 'Ember',        emoji: '🔥', bg: '#120907', surface: '#1f1210', 'surface-hi': '#2c1916', accent: '#ff4e1f', 'accent-2': '#ffb627', pos: '#5ed38a', neg: '#ff3b3b' },
+  sakura:   { name: 'Sakura',       emoji: '🌸', bg: '#140c11', surface: '#22141c', 'surface-hi': '#2f1c27', accent: '#ff7aa2', 'accent-2': '#ffc1d6', pos: '#7dd8a6', neg: '#ff5d73', 'on-accent': '#2a0f1b' },
+  frost:    { name: 'Frost',        emoji: '❄️', bg: '#070d16', surface: '#101a27', 'surface-hi': '#182536', accent: '#5aa9ff', 'accent-2': '#a8e6ff', pos: '#6ee7b7', neg: '#ff7a7a' },
+  terminal: { name: 'Terminal',     emoji: '🖥️', bg: '#010702', surface: '#06140a', 'surface-hi': '#0b1f10', accent: '#00e83a', 'accent-2': '#7dff9e', pos: '#00ff41', neg: '#ff5555',
+              stroke: 'rgba(0, 255, 65, 0.12)', text: '#c8ffd4', 'text-2': 'rgba(140, 255, 170, 0.58)', 'text-3': 'rgba(140, 255, 170, 0.3)', 'on-accent': '#001a07',
+              font: 'ui-monospace, "SF Mono", Menlo, monospace' },
+};
+
+const VARS = ['bg', 'surface', 'surface-hi', 'stroke', 'text', 'text-2', 'text-3', 'accent', 'accent-2', 'pos', 'neg', 'on-accent', 'glow', 'font'];
+
+export const themeCss = id => {
+  const t = { ...base, ...(THEMES[id] || THEMES.stash) };
+  return `:root{${VARS.map(v => `--${v}:${t[v]}`).join(';')}}`;
+};
+
+export function applyTheme(id) {
+  if (!THEMES[id]) id = 'stash';
+  const css = themeCss(id);
+  let el = document.getElementById('theme-vars');
+  if (!el) { el = document.createElement('style'); el.id = 'theme-vars'; document.head.appendChild(el); }
+  el.textContent = css;
+  document.documentElement.dataset.theme = id;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEMES[id].bg);
+  // Remembered separately so index.html can paint the right colours before the app loads.
+  try { localStorage.setItem('stash-theme', JSON.stringify({ id, css })); } catch (e) { /* private mode */ }
+}
+
+// Colours the current theme uses, e.g. for confetti.
+export const themeColors = () => {
+  const cs = getComputedStyle(document.documentElement);
+  return ['accent', 'accent-2', 'pos'].map(v => cs.getPropertyValue('--' + v).trim()).filter(Boolean);
+};

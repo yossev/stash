@@ -72,9 +72,11 @@ export const PAY_SCHEDULES = {
 };
 
 export const PAYDAY_DEFAULTS = { label: 'Payday', emoji: '💼', schedule: 'monthly', dayOfMonth: 1, anchorDate: new Date().toISOString(),
-  hour: 9, amount: 0, moveOffWeekends: true, accountID: null };
+  hour: 9, amount: 0, moveOffWeekends: true, accountID: null, autoAdd: false, lastAdded: null };
 
-export const INCOME_KINDS = [['💼', 'Job'], ['🎓', 'BAföG'], ['👪', 'Family'], ['🏆', 'Scholarship'], ['💸', 'Side hustle'], ['🏠', 'Benefits'], ['💰', 'Other']];
+// [emoji, name, transaction category]
+export const INCOME_KINDS = [['💼', 'Job', 'salary'], ['🎓', 'BAföG', 'scholarship'], ['👪', 'Family', 'allowance'], ['🏆', 'Scholarship', 'scholarship'],
+  ['💸', 'Side hustle', 'sideHustle'], ['🏠', 'Benefits', 'otherIncome'], ['💰', 'Other', 'otherIncome']];
 
 // ---------- Store ----------
 
@@ -82,7 +84,7 @@ export function emptyData() {
   return {
     accounts: [], transactions: [], budgets: [], bills: [], goals: [], ious: [],
     paydays: [],
-    settings: { name: '', currency: 'EUR', hideBalances: false, onboarded: false, pinHash: null, haptics: true },
+    settings: { name: '', currency: 'EUR', hideBalances: false, onboarded: false, pinHash: null, haptics: true, theme: 'stash' },
   };
 }
 
@@ -343,6 +345,26 @@ export function markBillPaid(id) {
   if (acc) addTx({ title: b.name, amount: b.amount, type: 'expense', category: b.category, accountID: acc, date: new Date().toISOString(), note: '' });
   b.nextDue = advanceBill(b.nextDue, b.frequency).toISOString();
 }
+// Logs income sources with auto-add on, for every payout since the last one logged.
+// Returns what was added so the app can say so.
+export function processIncome(now = new Date()) {
+  const added = [];
+  for (const src of D().paydays) {
+    if (!src.autoAdd || !(src.amount > 0) || !D().accounts.some(a => a.id === src.accountID)) continue;
+    if (!src.lastAdded) { src.lastAdded = now.toISOString(); continue; }
+    let d = nextPayFor(src, new Date(src.lastAdded)), n = 0;
+    while (d <= now && n++ < 60) {
+      const cat = (INCOME_KINDS.find(([e]) => e === src.emoji) || [])[2] || 'otherIncome';
+      addTx({ title: src.label, amount: src.amount, type: 'income', category: cat, accountID: src.accountID,
+        date: d.toISOString(), note: 'Added automatically on payday', auto: true });
+      src.lastAdded = d.toISOString();
+      added.push({ label: src.label, emoji: src.emoji, amount: src.amount });
+      d = nextPayFor(src, d);
+    }
+  }
+  return added;
+}
+
 export function processAutoPay() {
   let n = 0, changed = false;
   while (n++ < 50) {
@@ -350,7 +372,9 @@ export function processAutoPay() {
     if (!b) break;
     markBillPaid(b.id); changed = true;
   }
-  if (changed) store.save();
+  const added = processIncome();
+  if (changed || added.length) store.save();
+  return added;
 }
 export function fundGoal(id, amount, accountID) {
   const g = D().goals.find(x => x.id === id);
@@ -445,7 +469,7 @@ export function loadSampleData() {
   const nextPay = addDays(new Date(), 13);
   const famPay = addDays(new Date(), 15);
   d.paydays = [
-    { ...PAYDAY_DEFAULTS, id: uid(), label: 'Werkstudent salary', emoji: '💼', dayOfMonth: nextPay.getDate(), amount: 780, accountID: main.id },
+    { ...PAYDAY_DEFAULTS, id: uid(), label: 'Werkstudent salary', emoji: '💼', dayOfMonth: nextPay.getDate(), amount: 780, accountID: main.id, autoAdd: true, lastAdded: new Date().toISOString() },
     { ...PAYDAY_DEFAULTS, id: uid(), label: 'From Mum & Dad', emoji: '👪', dayOfMonth: famPay.getDate(), hour: 8, amount: 250, moveOffWeekends: false, accountID: main.id },
   ];
   d.budgets = [['groceries', 180], ['eatingOut', 60], ['entertainment', 50], ['coffee', 15], ['shopping', 60]].map(([category, limit]) => ({ id: uid(), category, limit }));

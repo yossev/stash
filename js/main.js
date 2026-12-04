@@ -1,6 +1,7 @@
 // Stash — bootstrap, event wiring and app-wide features.
 import { app, esc, icon, initNav, push, pop, switchTab, renderScreen, rerenderAll, openSheet, renderSheet, updateSheetSave, closeSheet, actionSheet, toast, confetti, haptic } from './ui.js';
 import * as M from './data.js';
+import { applyTheme, THEMES } from './themes.js';
 import { store, CATS, money } from './data.js';
 import './screens.js';
 import './sheets.js';
@@ -60,15 +61,25 @@ app.afterRender = (root, key) => {
 
 // ---------- Payday countdown ----------
 
+// Toast for income that was just added automatically. Returns false if there was none.
+function announceIncome(added) {
+  if (!added.length) return false;
+  const total = added.reduce((t, a) => t + a.amount, 0);
+  const who = added.length === 1 ? added[0].label : `${added.length} payouts`;
+  toast(`+${M.money(total, { hide: false })} ${who} added`, added[0].emoji);
+  return true;
+}
+
 let lastNext = 0;
 function tickCountdown(root = document, immediate = false) {
   const next = M.nextPayday();
   if (lastNext && next.getTime() !== lastNext && !immediate && M.hasPayday()) {
     // Payday just happened.
     lastNext = next.getTime();
+    const added = M.processAutoPay();
     rerenderAll();
     confetti();
-    toast("It's payday! 🎉", '💸');
+    announceIncome(added) || toast("It's payday! 🎉", '💸');
     return;
   }
   lastNext = next.getTime();
@@ -143,6 +154,14 @@ Object.assign(app.actions, {
     haptic(5);
   },
   'toggle-hide': () => { D().settings.hideBalances = !D().settings.hideBalances; store.save(); haptic(); },
+  'set-theme': d => {
+    if (D().settings.theme === d.theme) return;
+    D().settings.theme = d.theme;
+    applyTheme(d.theme);
+    store.save();
+    haptic(10);
+    toast(`${THEMES[d.theme].name} theme`, THEMES[d.theme].emoji);
+  },
   'dismiss-install': () => { D().settings.installHintDismissed = true; store.save(); },
   'plan-add': d => openSheet({ budgets: 'budget', bills: 'bill', vaults: 'goal', split: 'iou' }[d.section]),
   'bill-menu': d => {
@@ -312,8 +331,9 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (D().settings.pinHash && Date.now() - hiddenAt > 30000) showLock({ mode: 'unlock' });
-  M.processAutoPay();
+  const added = M.processAutoPay();
   rerenderAll(); // dates may have moved on while the app was in the background
+  if (added.length) { confetti(); announceIncome(added); }
 });
 
 // ---------- Onboarding ----------
@@ -355,12 +375,16 @@ document.getElementById('tabbar').addEventListener('click', e => {
 // Stop iOS pinch-zoom inside the app.
 document.addEventListener('gesturestart', e => e.preventDefault());
 
+applyTheme(D().settings.theme);
+// Restoring a backup or erasing data can change the theme too.
+store.subscribe(() => { if (document.documentElement.dataset.theme !== (THEMES[D().settings.theme] ? D().settings.theme : 'stash')) applyTheme(D().settings.theme); });
 store.subscribe(rerenderAll);
-M.processAutoPay();
+const bootAdded = M.processAutoPay();
 initNav({ home: 'home', spending: 'spending', payday: 'payday', plan: 'plan' });
 if (!D().settings.onboarded) showOnboarding();
 else if (D().settings.pinHash) showLock({ mode: 'unlock' });
-if (M.isPaydayToday() && D().settings.onboarded) setTimeout(() => { confetti(); toast("It's payday! 🎉", '💸'); }, 600);
+if (D().settings.onboarded && (bootAdded.length || M.isPaydayToday()))
+  setTimeout(() => { confetti(); announceIncome(bootAdded) || toast("It's payday! 🎉", '💸'); }, 600);
 setInterval(() => tickCountdown(document.querySelector('.tab.active') || document), 1000);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

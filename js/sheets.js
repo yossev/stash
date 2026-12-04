@@ -191,8 +191,10 @@ app.sheets.payday = {
           `<button class="chip tap ${s.emoji === e ? 'on' : ''}" data-act="set" data-key="emoji" data-value="${e}">${e} ${n}</button>`).join('')}</div></div>
       <div class="form">
         ${field('Name', textInput('label', s.label, 'Salary, BAföG…'))}
-        ${field('Goes into', select('accountID', accountOptions(), s.accountID))}
+        ${field('Goes into', select('accountID', accountOptions(), s.accountID, true))}
+        ${field('Add to balance on payday', toggle('autoAdd', s.autoAdd, true))}
       </div>
+      ${s.autoAdd ? `<div class="form-note">${s.accountID ? `On payday Stash adds it to ${esc(D().accounts.find(a => a.id === s.accountID)?.name || 'that account')} for you, so don't log it yourself.` : '<span class="neg">Pick an account above so Stash knows where to add it.</span>'}</div>` : ''}
       <div class="form-label section">Schedule</div>
       <div class="form">
         ${field('Repeats', select('schedule', Object.entries(PAY_SCHEDULES), s.schedule, true))}
@@ -208,7 +210,9 @@ app.sheets.payday = {
   save(s) {
     const src = { id: s.id || uid(), label: s.label.trim() || 'Payday', emoji: s.emoji, schedule: s.schedule, dayOfMonth: +s.dayOfMonth, hour: +s.hour,
       anchorDate: new Date(s.anchorDate + 'T00:00').toISOString(), amount: parseMoney(s.amount),
-      moveOffWeekends: !!s.moveOffWeekends, accountID: s.accountID || null };
+      moveOffWeekends: !!s.moveOffWeekends, accountID: s.accountID || null, autoAdd: !!s.autoAdd,
+      // Start counting from now when auto-add is first switched on, so past paydays aren't added twice.
+      lastAdded: s.autoAdd ? (s.existing && s.lastAdded ? s.lastAdded : new Date().toISOString()) : null };
     const list = D().paydays, i = list.findIndex(x => x.id === src.id);
     if (i >= 0) list[i] = src; else list.push(src);
     toast(i >= 0 ? 'Income updated' : 'Income added', src.emoji);

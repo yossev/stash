@@ -2,12 +2,14 @@
 import { app, esc, icon } from './ui.js';
 import * as M from './data.js';
 import { store, CATS, CARD_STYLES, ACCOUNT_KINDS, BILL_FREQ, money } from './data.js';
+import { THEMES } from './themes.js';
 
 const D = () => store.data;
 
 // ---------- Shared pieces ----------
 
 export const hexA = (hex, a) => {
+  if (!hex.startsWith('#')) return `color-mix(in srgb, ${hex} ${Math.round(a * 100)}%, transparent)`;
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 };
@@ -73,7 +75,7 @@ export function ring(value, size, width, colors, inner) {
   const v = Math.min(Math.max(value, 0.002), 1);
   return `<div class="ring" style="width:${size}px;height:${size}px">
     <svg viewBox="0 0 ${size} ${size}">
-      <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">${colors.map((col, i) => `<stop offset="${i / (colors.length - 1)}" stop-color="${col}"/>`).join('')}</linearGradient></defs>
+      <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">${colors.map((col, i) => `<stop offset="${i / (colors.length - 1)}" style="stop-color:${col}"/>`).join('')}</linearGradient></defs>
       <circle class="track" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${width}"/>
       <circle class="bar" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${width}" stroke="url(#${id})" stroke-linecap="round"
         stroke-dasharray="${c}" stroke-dashoffset="${c}" data-offset="${c * (1 - v)}"/>
@@ -154,7 +156,7 @@ app.views.home = {
           <span class="muted">${icon('chevronR', 18)}</span>
         </button>` : `
         <button class="card pay-mini tap" data-act="tab" data-tab="payday">
-          ${ring(M.payCycleProgress(), 64, 7, ['#6b66ff', '#00c7ff'], `<b style="font-size:20px">${days}</b>`)}
+          ${ring(M.payCycleProgress(), 64, 7, ['var(--accent)', 'var(--accent-2)'], `<b style="font-size:20px">${days}</b>`)}
           <div class="grow">
             <div style="font-weight:750;font-size:16px" class="ellipsis">${days === 0 ? 'Payday is today 🎉' : `${days} day${days === 1 ? '' : 's'} until payday`}</div>
             <div class="num" style="font-family:ui-monospace,Menlo,monospace;font-size:13px;font-weight:600;color:var(--accent-2);margin:3px 0" data-cd="short"></div>
@@ -314,9 +316,9 @@ app.views.spending = {
       </div>
       <div class="grid2 section" style="margin-top:14px">
         ${stat('Income', money(income, { decimals: false }), '💰', '#33db8c')}
-        ${stat('Daily average', money(total / Math.max(daysElapsed, 1)), '📆', '#00c7ff')}
+        ${stat('Daily average', money(total / Math.max(daysElapsed, 1)), '📆', 'var(--accent-2)')}
         ${stat(saved >= 0 ? 'Saved' : 'Overspent', money(Math.abs(saved), { decimals: false }), saved >= 0 ? '🌱' : '🔥', saved >= 0 ? '#33db8c' : '#ff5c66')}
-        ${stat('Transactions', M.txIn(r, 'expense').length, '🧾', '#6b66ff')}
+        ${stat('Transactions', M.txIn(r, 'expense').length, '🧾', 'var(--accent)')}
       </div>
       <div class="card section" style="margin-top:14px">
         <b style="font-size:17px">Day by day</b>
@@ -401,7 +403,7 @@ app.views.payday = {
     const upcoming = M.upcomingIncome();
     return `
       <div class="card" style="display:flex;flex-direction:column;align-items:center;gap:22px;padding:24px 16px">
-        ${ring(M.payCycleProgress(), 230, 18, ['#6b66ff', '#00c7ff', '#33db8c'],
+        ${ring(M.payCycleProgress(), 230, 18, ['var(--accent)', 'var(--accent-2)', 'var(--pos)'],
           `<div class="num" style="font-size:64px;font-weight:750;line-height:1">${days}</div><div class="muted" style="font-weight:550;margin-top:4px">${days === 0 ? 'payday today' : days === 1 ? 'day to go' : 'days to go'}</div>`)}
         <div class="countdown-units">
           ${['d', 'h', 'm', 's'].map((u, i) => `<div><b data-cd="${u}">${String(cp[u]).padStart(2, '0')}</b><span>${['days', 'hours', 'mins', 'secs'][i]}</span></div>`).join('')}
@@ -424,7 +426,7 @@ app.views.payday = {
             <div class="income-emoji">${src.emoji}</div>
             <div class="grow" style="min-width:0">
               <div style="font-weight:650" class="ellipsis">${esc(src.label)}</div>
-              <div class="muted small ellipsis">${schedText(src)}</div>
+              <div class="muted small ellipsis">${src.autoAdd ? "⚡ " : ""}${schedText(src)}</div>
             </div>
             <div style="text-align:right;flex:none">
               ${src.amount > 0 ? `<b class="num pos">+${nd(src.amount)}</b>` : ''}
@@ -443,10 +445,10 @@ app.views.payday = {
             : `At ${nd(M.dailyBurnRate())}/day you'd run ${nd(-proj)} short. Try staying under ${nd(safe)}/day.`}</div></div>
       </div>
       <div class="grid2" style="margin-top:14px">
-        ${stat('Safe to spend / day', money(safe), '🎯', '#00c7ff')}
+        ${stat('Safe to spend / day', money(safe), '🎯', 'var(--accent-2)')}
         ${stat('Left for today', `<span class="${left >= 0 ? 'pos' : 'neg'}">${money(left)}</span>`, '☀️', left >= 0 ? '#33db8c' : '#ff5c66')}
         ${stat('Bills before payday', money(M.billsBeforePaydayTotal()), '📅', '#ff66a3')}
-        ${stat('Free money', money(M.totalBalance() - M.billsBeforePaydayTotal()), '👛', '#6b66ff')}
+        ${stat('Free money', money(M.totalBalance() - M.billsBeforePaydayTotal()), '👛', 'var(--accent)')}
       </div>
       <div class="card" style="margin-top:14px">
         <b style="font-size:17px">Leaving before payday</b>
@@ -457,7 +459,7 @@ app.views.payday = {
       </div>
       <div class="card" style="margin-top:14px">
         <b style="font-size:17px">This pay cycle</b>
-        <div style="margin:12px 0 8px">${progress(M.payCycleProgress(), '#00c7ff', 10)}</div>
+        <div style="margin:12px 0 8px">${progress(M.payCycleProgress(), 'var(--accent-2)', 10)}</div>
         <div class="row muted small" style="justify-content:space-between;font-weight:600">
           <span>${prev.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span><span>${Math.round(M.payCycleProgress() * 100)}% through</span><span>${next.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span></div>
         <div style="margin-top:12px;font-weight:550">Spent since last payout: <span class="num">${money(spentCycle)}</span></div>
@@ -485,7 +487,7 @@ app.views.plan = {
     return `<div class="card">
         <div class="muted small">${m.start.toLocaleDateString(undefined, { month: 'long' })} budgets</div>
         <div class="row" style="align-items:baseline;gap:8px;margin:4px 0 12px"><span class="num" style="font-size:32px;font-weight:750">${money(Math.max(limit - used, 0))}</span><span class="muted small">left of ${money(limit, { decimals: false })}</span></div>
-        <div style="position:relative">${progress(limit ? used / limit : 0, used > limit ? '#ff5c66' : '#00c7ff', 10)}<div class="today-line" style="left:calc(${mp * 100}% - 1px)"></div></div>
+        <div style="position:relative">${progress(limit ? used / limit : 0, used > limit ? '#ff5c66' : 'var(--accent-2)', 10)}<div class="today-line" style="left:calc(${mp * 100}% - 1px)"></div></div>
         <div class="muted small" style="margin-top:10px">The white line marks today. Stay left of it and you're on track.</div>
       </div>` + D().budgets.map(b => {
         const u = M.spentOn(b.category, m), r = b.limit ? u / b.limit : 0;
@@ -503,7 +505,7 @@ app.views.plan = {
     const subs = D().bills.filter(b => b.category === 'subscriptions');
     const subYear = subs.reduce((s, b) => s + b.amount * BILL_FREQ[b.frequency].factor, 0) * 12;
     const today = M.startOfDay(new Date());
-    return `<div class="grid2">${stat('Per month', money(M.monthlyBillsTotal(), { decimals: false }), '🔁', '#6b66ff')}${stat('Per year', money(M.monthlyBillsTotal() * 12, { decimals: false }), '📆', '#ff66a3')}</div>
+    return `<div class="grid2">${stat('Per month', money(M.monthlyBillsTotal(), { decimals: false }), '🔁', 'var(--accent)')}${stat('Per year', money(M.monthlyBillsTotal() * 12, { decimals: false }), '📆', '#ff66a3')}</div>
       ${subs.length ? `<div class="card row small muted" style="padding:14px">📺 <span>${subs.length} subscriptions cost you ${money(subYear, { decimals: false })} a year. Still using all of them?</span></div>` : ''}
       <div class="card tight">${[...D().bills].sort((a, b) => new Date(a.nextDue) - new Date(b.nextDue)).map(b => {
         const overdue = new Date(b.nextDue) < today;
@@ -571,6 +573,8 @@ app.views.settings = {
         <div class="f"><span>Name</span><input data-setting="name" value="${esc(s.name)}" placeholder="Your name" autocapitalize="words"></div>
         <div class="f"><span>Currency</span><select data-setting="currency">${CURRENCIES.map(c => `<option value="${c}" ${c === s.currency ? 'selected' : ''}>${c} · ${dn.of(c)}</option>`).join('')}</select></div>
       </div>
+      <div class="form-label section">Appearance</div>
+      <div class="form"><button class="f tap" style="width:100%" data-act="push" data-view="themes"><span>🎨 Theme</span><span class="muted row" style="gap:6px">${THEMES[s.theme]?.emoji || '💜'} ${esc(THEMES[s.theme]?.name || 'Stash')} ${icon('chevronR', 18)}</span></button></div>
       <div class="form-label section">Privacy</div>
       <div class="form">
         <div class="f"><span>🙈 Hide balances</span>${sw('hideBalances', s.hideBalances)}</div>
@@ -589,6 +593,24 @@ app.views.settings = {
       </div>
       <div class="form-note">Stash keeps everything on this device only, in this app's storage. Save a backup now and then so you never lose it.</div>
       <div class="muted small" style="text-align:center;margin-top:30px">Stash 1.0 · made for students</div>`;
+  },
+};
+
+app.views.themes = {
+  title: () => 'Themes',
+  render() {
+    const cur = THEMES[D().settings.theme] ? D().settings.theme : 'stash';
+    return `<div class="theme-grid">${Object.entries(THEMES).map(([id, t]) => `
+      <button class="theme-tile tap ${id === cur ? 'on' : ''}" data-act="set-theme" data-theme="${id}" style="--t-bg:${t.bg};--t-s:${t.surface};--t-a:${t.accent};--t-a2:${t['accent-2']};--t-p:${t.pos};--t-glow:${t.glow ?? 1}">
+        <div class="theme-mock">
+          <div class="tm-glow"></div>
+          <div class="tm-amount"></div>
+          <div class="tm-card"><div class="tm-ring"></div><div class="grow"><i></i><i style="width:60%"></i></div></div>
+          <div class="tm-btn"></div>
+        </div>
+        <div class="theme-name"><span>${t.emoji}</span>${esc(t.name)}${id === cur ? `<span class="theme-check">${icon('check', 14, 3)}</span>` : ''}</div>
+      </button>`).join('')}</div>
+      <div class="form-note" style="text-align:center">Themes change colours across the whole app. Your account cards keep their own colours.</div>`;
   },
 };
 

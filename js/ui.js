@@ -301,7 +301,8 @@ export function toast(text, emoji = '✓') {
 export function confetti() {
   const c = document.createElement('div');
   c.className = 'confetti';
-  const colors = ['#6b66ff', '#00c7ff', '#33db8c', '#ff66a3', '#ffd940', '#ff9933'];
+  const cs = getComputedStyle(document.documentElement);
+  const colors = [...['--accent', '--accent-2', '--pos'].map(v => cs.getPropertyValue(v).trim()).filter(Boolean), '#ff66a3', '#ffd940', '#ff9933'];
   c.innerHTML = Array.from({ length: 70 }, () => {
     const x = Math.random() * 100, d = Math.random() * 0.7, r = 180 + Math.random() * 540, s = 6 + Math.random() * 6;
     return `<i style="left:${x}%;width:${s}px;height:${s * 1.6}px;background:${colors[Math.floor(Math.random() * colors.length)]};animation-delay:${d}s;--r:${r}deg"></i>`;
