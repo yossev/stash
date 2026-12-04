@@ -163,7 +163,7 @@ Object.assign(app.actions, {
     toast(`${THEMES[d.theme].name} theme`, THEMES[d.theme].emoji);
   },
   'dismiss-install': () => { D().settings.installHintDismissed = true; store.save(); },
-  'plan-add': d => openSheet({ budgets: 'budget', bills: 'bill', vaults: 'goal', split: 'iou' }[d.section]),
+  'plan-add': d => openSheet({ budgets: 'budget', bills: 'bill', vaults: 'goal', split: 'iou', wishlist: 'wish' }[d.section]),
   'bill-menu': d => {
     const b = D().bills.find(x => x.id === d.id);
     actionSheet({ title: b.name, message: `${money(b.amount, { hide: false })} · due ${M.relativeDay(b.nextDue)}`, actions: [
@@ -171,6 +171,19 @@ Object.assign(app.actions, {
       { label: 'Edit', run: () => openSheet('bill', { id: b.id }) },
       { label: 'Delete', role: 'destructive', run: () => { D().bills = D().bills.filter(x => x.id !== b.id); store.save(); toast('Deleted', '🗑️'); } },
     ] });
+  },
+  'wish-buy': d => {
+    const w = D().wishlist.find(x => x.id === d.id);
+    openSheet('tx', { type: 'expense', title: w.name, amount: w.price, category: 'shopping', wish: w.id });
+  },
+  'wish-menu': d => {
+    const w = D().wishlist.find(x => x.id === d.id);
+    const actions = [];
+    if (!w.bought) actions.push({ label: 'Can I afford it?', run: () => { openSheet('afford'); Object.assign(app.sheet.state, { price: String(w.price), name: w.name }); renderSheet(); } });
+    else actions.push({ label: 'Move back to wishlist', run: () => { w.bought = false; w.boughtAt = null; store.save(); } });
+    actions.push({ label: 'Edit', run: () => openSheet('wish', { id: w.id }) });
+    actions.push({ label: 'Delete', role: 'destructive', run: () => { D().wishlist = D().wishlist.filter(x => x.id !== w.id); store.save(); toast('Deleted', '🗑️'); } });
+    actionSheet({ title: `${w.emoji} ${w.name}`, actions });
   },
   'goal-menu': d => {
     const g = D().goals.find(x => x.id === d.id);
@@ -201,7 +214,7 @@ Object.assign(app.actions, {
       (t.type === 'income' ? t.amount : -t.amount).toFixed(2), t.note]));
     shareFile(rows.map(r => r.map(q).join(',')).join('\n'), 'Stash-transactions.csv', 'text/csv');
   },
-  backup: () => shareFile(JSON.stringify(D(), null, 2), `Stash-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json'),
+  backup: () => { D().settings.lastBackup = new Date().toISOString(); store.save(); shareFile(JSON.stringify(D(), null, 2), `Stash-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json'); },
   sample: () => actionSheet({ title: 'Replace your data with sample data?', message: 'Your current data will be replaced.', actions: [
     { label: 'Load sample data', role: 'destructive', run: () => { M.loadSampleData(); toast('Sample data loaded', '🪄'); } }] }),
   erase: () => actionSheet({ title: 'Erase everything?', message: "Accounts, transactions, budgets, bills, vaults and IOUs will be deleted. This can't be undone.", actions: [
@@ -379,7 +392,20 @@ applyTheme(D().settings.theme);
 // Restoring a backup or erasing data can change the theme too.
 store.subscribe(() => { if (document.documentElement.dataset.theme !== (THEMES[D().settings.theme] ? D().settings.theme : 'stash')) applyTheme(D().settings.theme); });
 store.subscribe(rerenderAll);
+// Achievements: unlock after any change and celebrate.
+let achTimer;
+function announceAchievements(list, delay = 900) {
+  if (!list.length) return;
+  clearTimeout(achTimer);
+  achTimer = setTimeout(() => {
+    confetti(); haptic(20);
+    if (list.length === 1) toast(`Achievement: ${list[0].title}`, list[0].emoji);
+    else toast(`${list.length} achievements unlocked!`, '🏆');
+  }, delay);
+}
+store.subscribe(() => { const n = M.checkAchievements(); if (n.length) { store.save(); announceAchievements(n); } });
 const bootAdded = M.processAutoPay();
+if (D().settings.onboarded) { const n = M.checkAchievements(); if (n.length) { store.save(); announceAchievements(n, 2600); } }
 initNav({ home: 'home', spending: 'spending', payday: 'payday', plan: 'plan' });
 if (!D().settings.onboarded) showOnboarding();
 else if (D().settings.pinHash) showLock({ mode: 'unlock' });

@@ -1,5 +1,5 @@
 // Stash — form sheets.
-import { app, esc, actionSheet, closeSheet, toast } from './ui.js';
+import { app, esc, actionSheet, openSheet, closeSheet, toast } from './ui.js';
 import * as M from './data.js';
 import { store, CATS, EXPENSE_CATS, INCOME_CATS, CARD_STYLES, ACCOUNT_KINDS, BILL_FREQ, PAY_SCHEDULES, money, parseMoney, uid } from './data.js';
 import { catIcon, accCard, grad, segmented } from './screens.js';
@@ -46,7 +46,7 @@ app.sheets.tx = {
     }
     const type = p.type || 'expense';
     const accountID = p.account || D().accounts[0]?.id || '';
-    return { type, amount: '', title: '', category: type === 'income' ? 'salary' : 'groceries', accountID,
+    return { type, amount: p.amount ? editText(+p.amount) : '', title: p.title || '', category: p.category || (type === 'income' ? 'salary' : 'groceries'), accountID, wish: p.wish || null,
       toAccountID: type === 'transfer' ? (D().accounts.find(a => a.id !== accountID)?.id ?? '') : '',
       date: toLocalInput(new Date()), note: '' };
   },
@@ -88,7 +88,9 @@ app.sheets.tx = {
       date: new Date(s.date).toISOString(), note: s.note,
     };
     s.existing ? M.updateTx(tx) : M.addTx(tx);
-    toast(s.existing ? 'Updated' : 'Saved');
+    const w = s.wish && D().wishlist.find(x => x.id === s.wish);
+    if (w) { w.bought = true; w.boughtAt = new Date().toISOString(); toast('Enjoy it!', '🛍️'); }
+    else toast(s.existing ? 'Updated' : 'Saved');
   },
 };
 
@@ -216,6 +218,104 @@ app.sheets.payday = {
     const list = D().paydays, i = list.findIndex(x => x.id === src.id);
     if (i >= 0) list[i] = src; else list.push(src);
     toast(i >= 0 ? 'Income updated' : 'Income added', src.emoji);
+  },
+};
+
+// ---------- Can I afford it? ----------
+
+const nd = v => money(v, { decimals: false, hide: false });
+function affordResult(s) {
+  const price = parseMoney(s.price);
+  if (!(price > 0)) return `<div class="afford-hint">Type a price and Stash checks it against your balance, bills and next payday.</div>`;
+  const r = M.affordCheck(price);
+  const col = { yes: 'var(--pos)', tight: '#ffb627', risky: '#ff9933', no: 'var(--neg)' }[r.level];
+  const detail = {
+    no: `You'd be ${nd(-r.after)} short after the bills due before payday. ` + (r.coveredByPayday ? `Wait ${r.days === 1 ? 'a day' : `${r.days} days`} until payday and it should work.`
+      : r.savingDays ? `Save up for it: about ${r.savingDays} days at your current pace. Add it to your wishlist to keep track.` : 'Put it on your wishlist and save up for it.'),
+    risky: `You can pay for it, but at your usual pace you'd run about ${nd(-r.atPayday)} short before payday.`,
+    tight: `You'd have about ${nd(Math.max(r.atPayday, 0))} left at payday, so keep the rest of the cycle chill.`,
+    yes: `You'd still have about ${nd(r.atPayday)} left when payday comes.`,
+  }[r.level];
+  const facts = [
+    ['🎯', 'Safe per day', `${nd(r.safeNow)} → <b style="color:${r.safeAfter < r.safeNow * 0.5 ? '#ff9933' : 'inherit'}">${nd(r.safeAfter)}</b>`],
+    ['📅', 'Payday in', `${r.days} day${r.days === 1 ? '' : 's'}`],
+    r.pctIncome != null ? ['💼', 'Of your monthly income', `${Math.round(r.pctIncome * 100)}%`] : null,
+    r.savingDays ? ['🐷', 'Time to save for it', r.savingDays <= 1 ? 'about a day' : `about ${r.savingDays} days`] : null,
+    ['🍽️', 'Same as', `${Math.round(r.meals)} Mensa meal${Math.round(r.meals) === 1 ? '' : 's'}`],
+  ].filter(Boolean);
+  return `
+    <div class="card afford-verdict" style="border-color:color-mix(in srgb, ${col} 45%, transparent)">
+      <div class="afford-emoji">${r.emoji}</div>
+      <div><div style="font-size:19px;font-weight:750;color:${col}">${r.title}</div>
+        <div class="muted" style="margin-top:4px;line-height:1.4;font-size:15px">${detail}</div></div>
+    </div>
+    <div class="form">${facts.map(([e, l, v]) => `<div class="f"><span>${e} ${l}</span><span class="num">${v}</span></div>`).join('')}</div>
+    <div class="row" style="gap:10px">
+      <button class="chip tap grow" style="padding:14px" data-act="afford-wish">⭐ Add to wishlist</button>
+      ${r.level !== 'no' ? `<button class="chip tap grow" style="padding:14px" data-act="afford-buy">🛍️ Buy it</button>` : ''}
+    </div>`;
+}
+
+app.sheets.afford = {
+  init: () => ({ price: '', name: '' }),
+  title: () => 'Can I afford it?',
+  render(s) {
+    if (!D().accounts.length) return `<div class="card empty"><div class="big">💳</div><h3>Add an account first</h3><p>Stash needs to know how much you have.</p>
+      <button class="pill-btn tap" data-act="sheet" data-sheet="account">Add account</button></div>`;
+    return `
+      ${amountField('price', s.price)}
+      <div class="form">${field('What is it?', textInput('name', s.name, 'Optional'))}</div>
+      <div id="afford-result" class="stack">${affordResult(s)}</div>`;
+  },
+  mount: (body, s) => { if (!s.price) focusAmount(body); },
+  onInput(s, key, body) {
+    if (key !== 'price') return;
+    if (parseMoney(s.price) > 0) D().settings.usedAfford = true;
+    body.querySelector('#afford-result').innerHTML = affordResult(s);
+  },
+};
+
+app.actions['afford-wish'] = () => {
+  const s = app.sheet.state;
+  D().wishlist.push({ id: uid(), name: s.name.trim() || 'Something nice', emoji: '⭐', price: parseMoney(s.price), link: '', createdAt: new Date().toISOString(), bought: false });
+  closeSheet(); store.save(); toast('Added to wishlist', '⭐');
+};
+app.actions['afford-buy'] = () => {
+  const s = app.sheet.state;
+  store.save();
+  openSheet('tx', { type: 'expense', title: s.name.trim(), amount: parseMoney(s.price), category: 'shopping' });
+};
+
+// ---------- Wishlist ----------
+
+const WISH_EMOJI = ['⭐', '👟', '🎧', '📱', '💻', '🎮', '👕', '📚', '✈️', '🎟️', '🪴', '🎸', '📷', '⌚', '🛋️', '🎁'];
+
+app.sheets.wish = {
+  init(p) {
+    const w = p.id ? D().wishlist.find(x => x.id === p.id) : null;
+    if (w) return { ...w, existing: true, price: editText(w.price) };
+    return { name: '', emoji: '⭐', price: '', link: '' };
+  },
+  title: s => s.existing ? 'Edit wish' : 'New wish',
+  canSave: s => s.name.trim().length > 0 && parseMoney(s.price) > 0,
+  mount: (body, s) => { if (!s.existing && !s.price) focusAmount(body); },
+  render(s) {
+    return `
+      ${amountField('price', s.price)}
+      <div class="form">
+        ${field('Name', textInput('name', s.name, 'New headphones'))}
+        ${field('Link', textInput('link', s.link, 'Optional', 'type="url" inputmode="url" autocapitalize="off"'))}
+      </div>
+      <div><div class="form-label">Icon</div><div class="card emoji-grid">${WISH_EMOJI.map(e =>
+        `<button class="tap ${e === s.emoji ? 'on' : ''}" data-act="set" data-key="emoji" data-value="${e}">${e}</button>`).join('')}</div></div>
+      ${s.existing ? `<button class="danger-btn tap" data-act="delete-item" data-list="wishlist" data-id="${s.id}">Delete wish</button>` : ''}`;
+  },
+  save(s) {
+    const link = /^https?:\/\//i.test(s.link.trim()) ? s.link.trim() : (s.link.trim() ? 'https://' + s.link.trim() : '');
+    const w = { id: s.id || uid(), name: s.name.trim(), emoji: s.emoji, price: parseMoney(s.price), link, createdAt: s.createdAt || new Date().toISOString(), bought: !!s.bought, boughtAt: s.boughtAt || null };
+    const i = D().wishlist.findIndex(x => x.id === w.id);
+    if (i >= 0) D().wishlist[i] = w; else D().wishlist.push(w);
+    toast(i >= 0 ? 'Updated' : 'Added to wishlist', w.emoji);
   },
 };
 

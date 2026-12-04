@@ -166,6 +166,15 @@ app.views.home = {
         </button>`}
       </div>
 
+      <div class="grid2 section">
+        <button class="card tile-btn tap" data-act="sheet" data-sheet="afford">
+          <span class="tile-emoji">🤔</span><b>Can I afford it?</b><span class="muted small">Check before you buy</span>
+        </button>
+        <button class="card tile-btn tap" data-act="push" data-view="achievements">
+          <span class="tile-emoji">🏆</span><b>Achievements</b><span class="muted small">${Object.keys(D().achievements).length} of ${M.ACHIEVEMENTS.length} unlocked</span>
+        </button>
+      </div>
+
       <div class="section">
         ${sectionHead('Accounts', D().accounts.length ? 'See all' : '', 'push', 'data-view="accounts"')}
         <div class="hscroll">
@@ -444,6 +453,9 @@ app.views.payday = {
             ? `At your usual pace (${nd(M.dailyBurnRate())}/day) you'll have ~${nd(proj)} left over.`
             : `At ${nd(M.dailyBurnRate())}/day you'd run ${nd(-proj)} short. Try staying under ${nd(safe)}/day.`}</div></div>
       </div>
+      <button class="card row tap" style="margin-top:14px;width:100%;text-align:left" data-act="sheet" data-sheet="afford">
+        <div style="font-size:26px">🤔</div><div class="grow"><b>Can I afford it?</b><div class="muted small">See what a purchase does to your money before payday</div></div>
+        <span class="muted">${icon('chevronR', 18)}</span></button>
       <div class="grid2" style="margin-top:14px">
         ${stat('Safe to spend / day', money(safe), '🎯', 'var(--accent-2)')}
         ${stat('Left for today', `<span class="${left >= 0 ? 'pos' : 'neg'}">${money(left)}</span>`, '☀️', left >= 0 ? '#33db8c' : '#ff5c66')}
@@ -474,7 +486,7 @@ app.views.plan = {
   right: p => `<button class="nav-icon tap" data-act="plan-add" data-section="${p.section || 'budgets'}">${icon('plus', 20)}</button>`,
   render(p) {
     p.section ??= 'budgets';
-    const seg = segmented('plan', [{ value: 'budgets', label: 'Budgets' }, { value: 'bills', label: 'Bills' }, { value: 'vaults', label: 'Vaults' }, { value: 'split', label: 'Split' }], p.section, 'set-param', 'data-param="section"');
+    const seg = segmented('plan', [{ value: 'budgets', label: 'Budgets' }, { value: 'bills', label: 'Bills' }, { value: 'vaults', label: 'Vaults' }, { value: 'split', label: 'Split' }, { value: 'wishlist', label: 'Wishlist' }], p.section, 'set-param', 'data-param="section"');
     return seg + `<div class="stack" style="margin-top:18px">${this[p.section]()}</div>`;
   },
 
@@ -543,6 +555,35 @@ app.views.plan = {
       }).join('')}</div>`;
   },
 
+  wishlist() {
+    if (!D().wishlist.length) return empty('⭐', 'Your wishlist', "Save things you want and Stash tells you when you can afford them, and how long it'd take to save up.", 'Add a wish', 'sheet', 'data-sheet="wish"');
+    const want = D().wishlist.filter(w => !w.bought), got = D().wishlist.filter(w => w.bought);
+    const perDay = M.savingPerDay();
+    const tag = { yes: ['Affordable', 'var(--pos)'], tight: ['Tight', '#ffb627'], risky: ['Risky', '#ff9933'], no: ['Not yet', 'var(--neg)'] };
+    const item = w => {
+      const r = M.affordCheck(w.price), [label, col] = tag[r.level];
+      return `<div class="card wish ${w.bought ? 'bought' : ''}">
+        <div class="row">
+          <div class="wish-emoji">${w.emoji}</div>
+          <div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${esc(w.name)}</b>
+            <div class="small muted">${w.bought ? `Bought ${new Date(w.boughtAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : r.savingDays ? `≈ ${r.savingDays} day${r.savingDays === 1 ? '' : 's'} of saving` : 'Added ' + M.relativeDay(w.createdAt).toLowerCase()}</div></div>
+          <div style="text-align:right"><b class="num">${money(w.price)}</b>
+            ${w.bought ? '' : `<div class="small" style="color:${col};font-weight:650">${label}</div>`}</div>
+          <button class="tap muted" style="padding:6px" data-act="wish-menu" data-id="${w.id}">${icon('more', 20)}</button>
+        </div>
+        ${w.bought ? '' : `<div class="row" style="gap:8px;margin-top:12px">
+          ${w.link ? `<a class="chip tap" href="${esc(w.link)}" target="_blank" rel="noopener">Open link ↗</a>` : ''}
+          <button class="chip tap grow" data-act="wish-buy" data-id="${w.id}">🛍️ Bought it</button></div>`}
+      </div>`;
+    };
+    const total = want.reduce((t, w) => t + w.price, 0);
+    return `<div class="card"><div class="muted small">On your wishlist</div>
+        <div class="row" style="align-items:baseline;gap:8px;margin-top:4px"><span class="num" style="font-size:32px;font-weight:750">${money(total, { decimals: false })}</span><span class="muted small">${want.length} item${want.length === 1 ? '' : 's'}</span></div>
+        <div class="muted small" style="margin-top:6px">${perDay > 0 ? `You put aside about ${money(perDay)} a day, so all of it would take ~${Math.ceil(total / perDay)} days.` : "Right now you're spending about as much as you earn, so saving up will be slow."}</div></div>
+      ${want.map(item).join('')}
+      ${got.length ? `<div class="form-label section">Bought</div>${got.map(item).join('')}` : ''}`;
+  },
+
   split() {
     const open = D().ious.filter(i => !i.settled), settled = D().ious.filter(i => i.settled);
     const row = i => `<div class="row" style="padding:9px 0;${i.settled ? 'opacity:.5' : ''}">
@@ -582,7 +623,8 @@ app.views.settings = {
       </div>
       <div class="form-note">Tip: tap your total balance on Home to quickly hide or show amounts.</div>
       <div class="form-label section">Learn</div>
-      <div class="form"><button class="f tap" style="width:100%" data-act="push" data-view="tips"><span>💡 Student money tips</span><span class="muted">${icon('chevronR', 18)}</span></button></div>
+      <div class="form"><button class="f tap" style="width:100%" data-act="push" data-view="tips"><span>💡 Student money tips</span><span class="muted">${icon('chevronR', 18)}</span></button>
+        <button class="f tap" style="width:100%" data-act="push" data-view="achievements"><span>🏆 Achievements</span><span class="muted row" style="gap:6px">${Object.keys(D().achievements).length}/${M.ACHIEVEMENTS.length} ${icon('chevronR', 18)}</span></button></div>
       <div class="form-label section">Data</div>
       <div class="form">
         <button class="f tap" style="width:100%" data-act="export-csv"><span>📤 Export transactions (CSV)</span></button>
@@ -611,6 +653,31 @@ app.views.themes = {
         <div class="theme-name"><span>${t.emoji}</span>${esc(t.name)}${id === cur ? `<span class="theme-check">${icon('check', 14, 3)}</span>` : ''}</div>
       </button>`).join('')}</div>
       <div class="form-note" style="text-align:center">Themes change colours across the whole app. Your account cards keep their own colours.</div>`;
+  },
+};
+
+app.views.achievements = {
+  title: () => 'Achievements',
+  render() {
+    const got = D().achievements, n = Object.keys(got).length, all = M.ACHIEVEMENTS;
+    const sorted = [...all].sort((a, b) => (got[b.id] ? 1 : 0) - (got[a.id] ? 1 : 0) || (got[b.id] || '').localeCompare(got[a.id] || ''));
+    const latest = all.filter(a => got[a.id]).sort((a, b) => got[b.id].localeCompare(got[a.id]))[0];
+    return `
+      <div class="card row" style="gap:18px;padding:20px">
+        ${ring(n / all.length, 96, 10, ['var(--accent)', 'var(--accent-2)'], `<b class="num" style="font-size:24px">${n}</b><div class="muted" style="font-size:11px;font-weight:600">of ${all.length}</div>`)}
+        <div class="grow"><div style="font-size:20px;font-weight:750">${n === all.length ? 'All done! 🎉' : n ? 'Nice progress' : 'Start collecting'}</div>
+          <div class="muted small" style="margin-top:4px;line-height:1.4">${latest ? `Latest: ${latest.emoji} ${latest.title}` : 'Use Stash and badges unlock by themselves.'}</div></div>
+      </div>
+      <div class="ach-grid" style="margin-top:14px">${sorted.map(a => {
+        const on = !!got[a.id], [cur, goal] = a.progress(D());
+        return `<div class="card ach ${on ? 'on' : ''}">
+          <div class="ach-badge">${a.emoji}</div>
+          <b>${a.title}</b>
+          <span class="muted small">${a.desc()}</span>
+          ${on ? `<span class="small pos" style="font-weight:650">✓ ${new Date(got[a.id]).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>`
+            : goal > 1 ? `${progress(Math.min(cur / goal, 1), 'var(--accent)', 5)}<span class="muted small num">${Math.floor(Math.min(cur, goal)).toLocaleString()} / ${goal.toLocaleString()}</span>` : '<span class="muted small">🔒 Locked</span>'}
+        </div>`;
+      }).join('')}</div>`;
   },
 };
 

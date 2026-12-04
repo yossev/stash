@@ -83,7 +83,7 @@ export const INCOME_KINDS = [['💼', 'Job', 'salary'], ['🎓', 'BAföG', 'scho
 export function emptyData() {
   return {
     accounts: [], transactions: [], budgets: [], bills: [], goals: [], ious: [],
-    paydays: [],
+    paydays: [], wishlist: [], achievements: {},
     settings: { name: '', currency: 'EUR', hideBalances: false, onboarded: false, pinHash: null, haptics: true, theme: 'stash' },
   };
 }
@@ -387,6 +387,81 @@ export function fundGoal(id, amount, accountID) {
   });
 }
 
+// ---------- Can I afford it? ----------
+
+// Roughly how much you put aside per day: income minus spending over the last 30 days.
+export function savingPerDay() {
+  const r = { start: addDays(new Date(), -30), end: new Date() };
+  const income = hasPayday() ? monthlyIncome() : earned(r);
+  return (income - spent(r)) / 30;
+}
+
+export function affordCheck(price) {
+  const days = Math.max(daysUntilPayday(), 1);
+  const free = totalBalance() - billsBeforePaydayTotal();
+  const after = free - price;
+  const atPayday = projectedAtPayday() - price;
+  const safeNow = Math.max(free / days, 0), safeAfter = Math.max(after / days, 0);
+  const income = monthlyIncome();
+  const perDay = savingPerDay();
+  let level, emoji, title;
+  if (after < 0) { level = 'no'; emoji = '🛑'; title = "Can't afford it right now"; }
+  else if (atPayday < 0) { level = 'risky'; emoji = '⚠️'; title = 'Risky before payday'; }
+  else if (atPayday < Math.max(50, income * 0.05) || safeAfter < safeNow * 0.5) { level = 'tight'; emoji = '🤏'; title = 'You can, but it gets tight'; }
+  else { level = 'yes'; emoji = '✅'; title = 'Yes, you can afford it'; }
+  const nextIn = nextPaydaySources().reduce((t, x) => t + x.src.amount, 0);
+  return { level, emoji, title, days, free, after, atPayday, coveredByPayday: after + nextIn - dailyBurnRate() * days >= 0, safeNow, safeAfter, pctIncome: income > 0 ? price / income : null,
+    meals: price / 3.5, savingDays: perDay > 0 ? Math.ceil(price / perDay) : null, perDay };
+}
+
+// ---------- Achievements ----------
+
+const curSym = () => currencySymbol();
+const lastMonth = () => monthInterval(-1);
+// [id, emoji, title, description, progress -> [current, goal]]
+export const ACHIEVEMENTS = [
+  ['first-tx', '✍️', 'First entry', () => 'Log your first transaction', d => [d.transactions.length, 1]],
+  ['tx-50', '📒', 'Habit builder', () => 'Log 50 transactions', d => [d.transactions.length, 50]],
+  ['tx-200', '📚', 'Bookkeeper', () => 'Log 200 transactions', d => [d.transactions.length, 200]],
+  ['accounts-2', '🏦', 'Organised', () => 'Add 2 accounts', d => [d.accounts.length, 2]],
+  ['payday', '💸', 'Payday ready', () => 'Add your income', d => [d.paydays.length, 1]],
+  ['auto-income', '⚡', 'Autopilot', () => 'Turn on auto-add for an income', d => [d.paydays.some(p => p.autoAdd) ? 1 : 0, 1]],
+  ['budget', '📊', 'Planner', () => 'Create a budget', d => [d.budgets.length, 1]],
+  ['budget-month', '🎯', 'On target', () => 'Finish a month under all your budgets', d => {
+    const r = lastMonth();
+    const ok = d.budgets.length && spent(r) > 0 && d.budgets.every(b => spentOn(b.category, r) <= b.limit);
+    return [ok ? 1 : 0, 1];
+  }],
+  ['bills-3', '🗓️', 'No surprises', () => 'Track 3 bills', d => [d.bills.length, 3]],
+  ['vault', '🔐', 'Saver', () => 'Create a vault', d => [d.goals.length, 1]],
+  ['saved-100', '💶', 'First hundred', () => `Save ${curSym()}100 in vaults`, () => [totalInVaults(), 100]],
+  ['saved-500', '💰', 'Half a grand', () => `Save ${curSym()}500 in vaults`, () => [totalInVaults(), 500]],
+  ['saved-1000', '💎', 'Four digits', () => `Save ${curSym()}1,000 in vaults`, () => [totalInVaults(), 1000]],
+  ['goal-done', '🏁', 'Goal crushed', () => 'Fill a vault to its target', d => [d.goals.some(g => g.target > 0 && g.saved >= g.target) ? 1 : 0, 1]],
+  ['nospend-3', '🧘', 'Chill streak', () => '3 no-spend days in a row', () => [noSpendStreak(), 3]],
+  ['nospend-7', '🔥', 'Iron wallet', () => '7 no-spend days in a row', () => [noSpendStreak(), 7]],
+  ['positive-month', '📈', 'In the green', () => 'Earn more than you spend in a month', () => {
+    const r = lastMonth(); return [spent(r) > 0 && earned(r) > spent(r) ? 1 : 0, 1];
+  }],
+  ['iou', '🤝', 'Squared up', () => 'Settle an IOU', d => [d.ious.some(i => i.settled) ? 1 : 0, 1]],
+  ['wish', '⭐', 'Dreamer', () => 'Add something to your wishlist', d => [d.wishlist.length, 1]],
+  ['wish-bought', '🛍️', 'Treat yourself', () => 'Buy something from your wishlist', d => [d.wishlist.some(w => w.bought) ? 1 : 0, 1]],
+  ['afford', '🤔', 'Think twice', () => 'Use "Can I afford it?"', d => [d.settings.usedAfford ? 1 : 0, 1]],
+  ['theme', '🎨', 'Fresh look', () => 'Try a new theme', d => [d.settings.theme && d.settings.theme !== 'stash' ? 1 : 0, 1]],
+  ['backup', '💾', 'Safety first', () => 'Save a backup', d => [d.settings.lastBackup ? 1 : 0, 1]],
+].map(([id, emoji, title, desc, progress]) => ({ id, emoji, title, desc, progress }));
+
+// Unlocks anything newly earned and returns those achievements. Unlocked ones stay unlocked.
+export function checkAchievements() {
+  const d = D(), out = [];
+  for (const a of ACHIEVEMENTS) {
+    if (d.achievements[a.id]) continue;
+    const [cur, goal] = a.progress(d);
+    if (cur >= goal) { d.achievements[a.id] = new Date().toISOString(); out.push(a); }
+  }
+  return out;
+}
+
 // ---------- Insights ----------
 
 export function insights() {
@@ -471,6 +546,11 @@ export function loadSampleData() {
   d.paydays = [
     { ...PAYDAY_DEFAULTS, id: uid(), label: 'Werkstudent salary', emoji: '💼', dayOfMonth: nextPay.getDate(), amount: 780, accountID: main.id, autoAdd: true, lastAdded: new Date().toISOString() },
     { ...PAYDAY_DEFAULTS, id: uid(), label: 'From Mum & Dad', emoji: '👪', dayOfMonth: famPay.getDate(), hour: 8, amount: 250, moveOffWeekends: false, accountID: main.id },
+  ];
+  d.wishlist = [
+    { id: uid(), name: 'Noise-cancelling headphones', emoji: '🎧', price: 249, link: '', createdAt: addDays(new Date(), -12).toISOString(), bought: false },
+    { id: uid(), name: 'Running shoes', emoji: '👟', price: 89.95, link: '', createdAt: addDays(new Date(), -5).toISOString(), bought: false },
+    { id: uid(), name: 'Concert ticket', emoji: '🎟️', price: 45, link: '', createdAt: addDays(new Date(), -30).toISOString(), bought: true, boughtAt: addDays(new Date(), -20).toISOString() },
   ];
   d.budgets = [['groceries', 180], ['eatingOut', 60], ['entertainment', 50], ['coffee', 15], ['shopping', 60]].map(([category, limit]) => ({ id: uid(), category, limit }));
   const fut = n => addDays(startOfDay(new Date()), n).toISOString();
