@@ -1,0 +1,433 @@
+// Stash — data model, persistence and all money maths.
+
+const KEY = 'stash-data-v1';
+
+export const uid = () =>
+  (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+// ---------- Categories ----------
+
+export const CATS = {
+  groceries:     { title: 'Groceries',        emoji: '🛒', color: '#4cd973' },
+  eatingOut:     { title: 'Eating out',       emoji: '🍔', color: '#ff9933' },
+  coffee:        { title: 'Coffee',           emoji: '☕️', color: '#c08559' },
+  transport:     { title: 'Transport',        emoji: '🚋', color: '#40a6ff' },
+  rent:          { title: 'Rent',             emoji: '🏠', color: '#8c73ff' },
+  utilities:     { title: 'Utilities',        emoji: '⚡️', color: '#ffd940' },
+  phone:         { title: 'Phone & Internet', emoji: '📶', color: '#59d9e6' },
+  subscriptions: { title: 'Subscriptions',    emoji: '📺', color: '#ff4d73' },
+  shopping:      { title: 'Shopping',         emoji: '🛍️', color: '#f266cc' },
+  entertainment: { title: 'Going out',        emoji: '🎉', color: '#bf66ff' },
+  education:     { title: 'Uni & Books',      emoji: '🎓', color: '#668cff' },
+  health:        { title: 'Health',           emoji: '💊', color: '#ff6666' },
+  sport:         { title: 'Sport & Gym',      emoji: '🏃', color: '#33e6b3' },
+  travel:        { title: 'Travel',           emoji: '✈️', color: '#40ccff' },
+  gifts:         { title: 'Gifts',            emoji: '🎁', color: '#ff8099' },
+  personalCare:  { title: 'Personal care',    emoji: '✨', color: '#d9a6ff' },
+  savings:       { title: 'Savings',          emoji: '🔒', color: '#66e699' },
+  other:         { title: 'Other',            emoji: '🔹', color: '#999aa8' },
+  salary:        { title: 'Salary',           emoji: '💼', color: '#33db8c', income: true },
+  allowance:     { title: 'Family support',   emoji: '❤️', color: '#33db8c', income: true },
+  scholarship:   { title: 'Scholarship / BAföG', emoji: '🎓', color: '#33db8c', income: true },
+  sideHustle:    { title: 'Side hustle',      emoji: '💻', color: '#33db8c', income: true },
+  refund:        { title: 'Refund',           emoji: '↩️', color: '#33db8c', income: true },
+  otherIncome:   { title: 'Other income',     emoji: '➕', color: '#33db8c', income: true },
+};
+export const EXPENSE_CATS = Object.keys(CATS).filter(k => !CATS[k].income && k !== 'savings');
+export const INCOME_CATS = Object.keys(CATS).filter(k => CATS[k].income);
+const BILL_CATS = new Set(['rent', 'utilities', 'phone', 'subscriptions']);
+
+export const CARD_STYLES = {
+  aurora:   ['#6b4dff', '#d959f2'],
+  ocean:    ['#0073ff', '#00d9f2'],
+  mint:     ['#0da680', '#73f2a6'],
+  sunset:   ['#ff6b4d', '#ffbf4d'],
+  rose:     ['#f2408c', '#ff8ca6'],
+  ember:    ['#d92633', '#ff8033'],
+  midnight: ['#292e47', '#5c668c'],
+  gold:     ['#cc9933', '#ffd973'],
+};
+
+export const ACCOUNT_KINDS = {
+  current: { title: 'Current', emoji: '💳' },
+  savings: { title: 'Savings', emoji: '🏦' },
+  cash: { title: 'Cash', emoji: '💵' },
+  credit: { title: 'Credit card', emoji: '💳' },
+  investment: { title: 'Investments', emoji: '📈' },
+};
+
+export const BILL_FREQ = {
+  weekly:    { title: 'Weekly',          factor: 52 / 12 },
+  monthly:   { title: 'Monthly',         factor: 1 },
+  quarterly: { title: 'Every 3 months',  factor: 1 / 3 },
+  semester:  { title: 'Every semester',  factor: 1 / 6 },
+  yearly:    { title: 'Yearly',          factor: 1 / 12 },
+};
+
+export const PAY_SCHEDULES = {
+  monthly: 'Same day every month',
+  lastWorkingDay: 'Last working day',
+  biweekly: 'Every 2 weeks',
+  weekly: 'Every week',
+};
+
+// ---------- Store ----------
+
+export function emptyData() {
+  return {
+    accounts: [], transactions: [], budgets: [], bills: [], goals: [], ious: [],
+    payday: { label: 'Payday', schedule: 'monthly', dayOfMonth: 1, anchorDate: new Date().toISOString(),
+              hour: 9, amount: 0, moveOffWeekends: true, accountID: null },
+    settings: { name: '', currency: 'EUR', hideBalances: false, onboarded: false, pinHash: null, haptics: true },
+  };
+}
+
+export const store = {
+  data: load(),
+  listeners: new Set(),
+  save() {
+    try { localStorage.setItem(KEY, JSON.stringify(this.data)); } catch (e) { console.warn(e); }
+    this.listeners.forEach(fn => fn());
+  },
+  subscribe(fn) { this.listeners.add(fn); },
+  replace(d) { this.data = Object.assign(emptyData(), d); this.save(); },
+};
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      const base = emptyData();
+      return { ...base, ...d, payday: { ...base.payday, ...d.payday }, settings: { ...base.settings, ...d.settings } };
+    }
+  } catch (e) { console.warn(e); }
+  return emptyData();
+}
+
+const D = () => store.data;
+
+// ---------- Formatting ----------
+
+const fmtCache = {};
+export function money(v, { hide = true, decimals = true, sign = false } = {}) {
+  if (hide && D().settings.hideBalances) return '••••';
+  const cur = D().settings.currency;
+  const key = cur + decimals;
+  fmtCache[key] ??= new Intl.NumberFormat(undefined, {
+    style: 'currency', currency: cur,
+    minimumFractionDigits: decimals ? 2 : 0, maximumFractionDigits: decimals ? 2 : 0,
+  });
+  const t = fmtCache[key].format(Math.abs(v));
+  if (v < 0 && Math.abs(v) >= (decimals ? 0.005 : 0.5)) return '−' + t;
+  if (sign && v > 0) return '+' + t;
+  return t;
+}
+export function currencySymbol() {
+  const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency: D().settings.currency }).formatToParts(0);
+  return parts.find(p => p.type === 'currency')?.value ?? '€';
+}
+export const parseMoney = s => {
+  const v = parseFloat(String(s ?? '').replace(',', '.'));
+  return isFinite(v) ? Math.round(v * 100) / 100 : 0;
+};
+
+// ---------- Dates ----------
+
+export const startOfDay = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+export const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+export const addMonths = (d, n) => {
+  const x = new Date(d); const day = x.getDate();
+  x.setDate(1); x.setMonth(x.getMonth() + n);
+  x.setDate(Math.min(day, daysInMonth(x)));
+  return x;
+};
+export const daysInMonth = d => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+export const isSameDay = (a, b) => startOfDay(a).getTime() === startOfDay(b).getTime();
+export const dayDiff = (from, to) => Math.round((startOfDay(to) - startOfDay(from)) / 86400000);
+export function monthInterval(offset = 0, base = new Date()) {
+  const start = new Date(base.getFullYear(), base.getMonth() + offset, 1);
+  const end = new Date(base.getFullYear(), base.getMonth() + offset + 1, 1);
+  return { start, end };
+}
+const inRange = (d, r) => { const t = new Date(d); return t >= r.start && t < r.end; };
+
+export function relativeDay(date) {
+  const d = new Date(date), now = new Date();
+  const diff = dayDiff(now, d);
+  if (diff === 0) return 'today';
+  if (diff === 1) return 'tomorrow';
+  if (diff === -1) return 'yesterday';
+  if (diff > 1 && diff < 7) return 'on ' + d.toLocaleDateString(undefined, { weekday: 'long' });
+  if (diff > 0) return `in ${diff} days`;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+// ---------- Accounts & transactions ----------
+
+export const account = id => D().accounts.find(a => a.id === id);
+export const totalBalance = () => D().accounts.filter(a => a.includeInTotal !== false).reduce((s, a) => s + a.balance, 0);
+export const totalInVaults = () => D().goals.reduce((s, g) => s + g.saved, 0);
+
+const signed = tx => (tx.type === 'income' ? tx.amount : -tx.amount);
+
+function applyTx(tx, k) {
+  const a = account(tx.accountID);
+  if (a) a.balance = round2(a.balance + signed(tx) * k);
+  if (tx.type === 'transfer') {
+    const b = account(tx.toAccountID);
+    if (b) b.balance = round2(b.balance + tx.amount * k);
+  }
+}
+const round2 = v => Math.round(v * 100) / 100;
+const sortTx = () => D().transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+export function addTx(tx) {
+  tx.id ??= uid();
+  applyTx(tx, 1);
+  D().transactions.push(tx);
+  sortTx();
+}
+export function updateTx(tx) {
+  const i = D().transactions.findIndex(t => t.id === tx.id);
+  if (i < 0) return addTx(tx);
+  applyTx(D().transactions[i], -1);
+  applyTx(tx, 1);
+  D().transactions[i] = tx;
+  sortTx();
+}
+export function deleteTx(id) {
+  const tx = D().transactions.find(t => t.id === id);
+  if (!tx) return;
+  applyTx(tx, -1);
+  D().transactions = D().transactions.filter(t => t.id !== id);
+}
+export function deleteAccount(id) {
+  D().accounts = D().accounts.filter(a => a.id !== id);
+  D().transactions = D().transactions.filter(t => t.accountID !== id && t.toAccountID !== id);
+}
+
+export const txIn = (r, type) => D().transactions.filter(t => inRange(t.date, r) && (!type || t.type === type));
+export const spent = r => txIn(r, 'expense').reduce((s, t) => s + t.amount, 0);
+export const earned = r => txIn(r, 'income').reduce((s, t) => s + t.amount, 0);
+export const spentOn = (cat, r) => txIn(r, 'expense').filter(t => t.category === cat).reduce((s, t) => s + t.amount, 0);
+export function byCategory(r) {
+  const m = {};
+  txIn(r, 'expense').forEach(t => { m[t.category] = (m[t.category] || 0) + t.amount; });
+  return Object.entries(m).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+}
+
+// ---------- Payday ----------
+
+function monthlyPayDate(s, inMonth) {
+  const dim = daysInMonth(inMonth);
+  const day = s.schedule === 'lastWorkingDay' ? dim : Math.min(Math.max(s.dayOfMonth, 1), dim);
+  let d = new Date(inMonth.getFullYear(), inMonth.getMonth(), day, s.hour, 0, 0);
+  if (s.schedule === 'lastWorkingDay' || s.moveOffWeekends) {
+    while (d.getDay() === 0 || d.getDay() === 6) d = addDays(d, -1);
+  }
+  return d;
+}
+
+export function nextPayday(s = D().payday, now = new Date()) {
+  if (s.schedule === 'monthly' || s.schedule === 'lastWorkingDay') {
+    for (let o = -1; o < 14; o++) {
+      const c = monthlyPayDate(s, new Date(now.getFullYear(), now.getMonth() + o, 1));
+      if (c > now) return c;
+    }
+    return now;
+  }
+  const step = s.schedule === 'weekly' ? 7 : 14;
+  let d = new Date(s.anchorDate); d.setHours(s.hour, 0, 0, 0);
+  if (d > now) { while (addDays(d, -step) > now) d = addDays(d, -step); return d; }
+  while (d <= now) d = addDays(d, step);
+  return d;
+}
+
+export function previousPayday(s = D().payday, now = new Date()) {
+  const n = nextPayday(s, now);
+  if (s.schedule === 'weekly') return addDays(n, -7);
+  if (s.schedule === 'biweekly') return addDays(n, -14);
+  return monthlyPayDate(s, new Date(n.getFullYear(), n.getMonth() - 1, 1));
+}
+
+export const daysUntilPayday = () => Math.max(dayDiff(new Date(), nextPayday()), 0);
+export function payCycleProgress() {
+  const p = previousPayday(), n = nextPayday();
+  return Math.min(Math.max((Date.now() - p) / (n - p), 0), 1);
+}
+export const isPaydayToday = () => { const p = previousPayday(); return isSameDay(p, new Date()) && p <= new Date(); };
+export const billsBeforePayday = () => D().bills.filter(b => new Date(b.nextDue) <= nextPayday()).sort((a, b) => new Date(a.nextDue) - new Date(b.nextDue));
+export const billsBeforePaydayTotal = () => billsBeforePayday().reduce((s, b) => s + b.amount, 0);
+export const safeToSpendPerDay = () => (totalBalance() - billsBeforePaydayTotal()) / Math.max(daysUntilPayday(), 1);
+export const spentToday = () => D().transactions.filter(t => t.type === 'expense' && isSameDay(t.date, new Date())).reduce((s, t) => s + t.amount, 0);
+export function dailyBurnRate() {
+  const start = addDays(new Date(), -30);
+  return D().transactions.filter(t => t.type === 'expense' && new Date(t.date) >= start && !BILL_CATS.has(t.category))
+    .reduce((s, t) => s + t.amount, 0) / 30;
+}
+export const projectedAtPayday = () => totalBalance() - billsBeforePaydayTotal() - dailyBurnRate() * daysUntilPayday();
+
+export function countdownParts(to) {
+  const total = Math.max(Math.floor((to - Date.now()) / 1000), 0);
+  return { d: Math.floor(total / 86400), h: Math.floor(total % 86400 / 3600), m: Math.floor(total % 3600 / 60), s: total % 60 };
+}
+
+// ---------- Streaks, bills, goals, IOUs ----------
+
+export function noSpendStreak() {
+  const days = new Set(D().transactions.filter(t => t.type === 'expense' && !BILL_CATS.has(t.category))
+    .map(t => startOfDay(t.date).getTime()));
+  let streak = 0, d = startOfDay(new Date());
+  while (!days.has(d.getTime()) && streak < 365) { streak++; d = addDays(d, -1); }
+  return streak;
+}
+export const monthlyBillsTotal = () => D().bills.reduce((s, b) => s + b.amount * BILL_FREQ[b.frequency].factor, 0);
+export const owedToMe = () => D().ious.filter(i => !i.settled && i.direction === 'owedToMe').reduce((s, i) => s + i.amount, 0);
+export const iOwe = () => D().ious.filter(i => !i.settled && i.direction === 'iOwe').reduce((s, i) => s + i.amount, 0);
+
+export function advanceBill(date, freq) {
+  const d = new Date(date);
+  switch (freq) {
+    case 'weekly': return addDays(d, 7);
+    case 'quarterly': return addMonths(d, 3);
+    case 'semester': return addMonths(d, 6);
+    case 'yearly': return addMonths(d, 12);
+    default: return addMonths(d, 1);
+  }
+}
+export function markBillPaid(id) {
+  const b = D().bills.find(x => x.id === id);
+  if (!b) return;
+  const acc = b.accountID ?? D().accounts[0]?.id;
+  if (acc) addTx({ title: b.name, amount: b.amount, type: 'expense', category: b.category, accountID: acc, date: new Date().toISOString(), note: '' });
+  b.nextDue = advanceBill(b.nextDue, b.frequency).toISOString();
+}
+export function processAutoPay() {
+  let n = 0, changed = false;
+  while (n++ < 50) {
+    const b = D().bills.find(x => x.autoPay && new Date(x.nextDue) <= new Date());
+    if (!b) break;
+    markBillPaid(b.id); changed = true;
+  }
+  if (changed) store.save();
+}
+export function fundGoal(id, amount, accountID) {
+  const g = D().goals.find(x => x.id === id);
+  if (!g) return;
+  g.saved = Math.max(round2(g.saved + amount), 0);
+  if (accountID) addTx({
+    title: `${amount >= 0 ? 'To' : 'From'} ${g.emoji} ${g.name}`, amount: Math.abs(amount),
+    type: amount >= 0 ? 'expense' : 'income', category: amount >= 0 ? 'savings' : 'otherIncome',
+    accountID, date: new Date().toISOString(), note: '',
+  });
+}
+
+// ---------- Insights ----------
+
+export function insights() {
+  const out = [];
+  const m = monthInterval();
+  const last = monthInterval(-1);
+  const lastSoFar = { start: last.start, end: new Date(last.start.getTime() + (Date.now() - m.start)) };
+  const now = spent(m), then = spent(lastSoFar);
+  const nd = v => money(v, { decimals: false });
+
+  if (then > 0) {
+    const c = (now - then) / then;
+    if (c < -0.05) out.push({ emoji: '📉', tint: '#33db8c', title: `Spending is down ${Math.round(-c * 100)}%`, detail: `You've spent ${nd(then - now)} less than this time last month.` });
+    else if (c > 0.05) out.push({ emoji: '📈', tint: '#ff9933', title: `Spending is up ${Math.round(c * 100)}%`, detail: `That's ${nd(now - then)} more than this time last month.` });
+  }
+  if (D().accounts.length && daysUntilPayday() > 0) {
+    const p = projectedAtPayday();
+    if (p >= 0) out.push({ emoji: '✅', tint: '#33db8c', title: "You'll make it to payday", detail: `At your usual pace you'll still have about ${nd(p)} left.` });
+    else out.push({ emoji: '⚠️', tint: '#ff5c66', title: 'Heads up: tight month', detail: `At your usual pace you'll be ${nd(-p)} short. Try to keep it under ${nd(Math.max(safeToSpendPerDay(), 0))}/day.` });
+  }
+  D().budgets.forEach(b => {
+    const used = spentOn(b.category, m);
+    if (b.limit > 0 && used / b.limit >= 0.85) out.push({
+      emoji: CATS[b.category].emoji, tint: used > b.limit ? '#ff5c66' : '#ff9933',
+      title: used > b.limit ? `${CATS[b.category].title} budget blown` : `${CATS[b.category].title} budget almost gone`,
+      detail: `${nd(used)} of ${nd(b.limit)} used this month.`,
+    });
+  });
+  const top = byCategory(m)[0];
+  if (top && now > 0) out.push({ emoji: CATS[top.category].emoji, tint: CATS[top.category].color, title: `${CATS[top.category].title} is your top spend`, detail: `${Math.round(top.amount / now * 100)}% of everything you spent this month.` });
+  const coffee = spentOn('coffee', m);
+  if (coffee > 15) out.push({ emoji: '☕️', tint: '#c08559', title: 'The coffee maths', detail: `At this rate coffee costs you about ${nd(coffee / new Date().getDate() * 365)} a year.` });
+  const streak = noSpendStreak();
+  if (streak >= 2) out.push({ emoji: '🔥', tint: '#ff9933', title: `${streak}-day no-spend streak`, detail: 'Nothing spent outside your bills. Keep it going!' });
+  if (owedToMe() > 0) out.push({ emoji: '🤝', tint: '#33ccbf', title: `Friends owe you ${nd(owedToMe())}`, detail: 'Send a nudge from Plan → Split.' });
+  D().bills.filter(b => { const d = dayDiff(new Date(), b.nextDue); return d >= 0 && d <= 3; })
+    .forEach(b => out.push({ emoji: '📅', tint: '#ff66a3', title: `${b.name} is due ${relativeDay(b.nextDue)}`, detail: `${money(b.amount)} will leave your account.` }));
+  return out;
+}
+
+// ---------- Sample data ----------
+
+export function loadSampleData() {
+  const settings = { ...D().settings, onboarded: true };
+  const d = emptyData();
+  d.settings = settings;
+  store.data = d;
+  const main = { id: uid(), name: 'Everyday', bank: 'Sparkasse', balance: 612.40, kind: 'current', style: 'aurora', lastFour: '4821', includeInTotal: true };
+  const neo = { id: uid(), name: 'Spending', bank: 'N26', balance: 148.90, kind: 'current', style: 'ocean', lastFour: '1107', includeInTotal: true };
+  const save = { id: uid(), name: 'Rainy day', bank: 'Trade Republic', balance: 1250, kind: 'savings', style: 'mint', lastFour: '0093', includeInTotal: true };
+  const cash = { id: uid(), name: 'Wallet', bank: 'Cash', balance: 35, kind: 'cash', style: 'gold', lastFour: '', includeInTotal: true };
+  d.accounts = [main, neo, save, cash];
+
+  const day = (off, h = 12) => { const x = addDays(new Date(), off); x.setHours(h, Math.floor(Math.random() * 60), 0, 0); return x.toISOString(); };
+  const exp = [
+    ['Mensa', 3.40, 'eatingOut', neo, 0, 12], ['Starbucks', 4.90, 'coffee', neo, -1, 9], ['REWE', 23.65, 'groceries', main, -1, 18],
+    ['Mensa', 4.10, 'eatingOut', neo, -2, 13], ['Spotify Student', 5.99, 'subscriptions', main, -3, 8], ['Lidl', 17.32, 'groceries', main, -4, 19],
+    ['Cinema', 11.50, 'entertainment', neo, -4, 21], ['Kebab', 7.50, 'eatingOut', cash, -5, 23], ['Amazon – textbook', 34.99, 'education', main, -6, 15],
+    ['dm', 9.85, 'personalCare', neo, -7, 17], ['Coffee Fellows', 3.80, 'coffee', neo, -8, 10], ['Bar night', 26.00, 'entertainment', neo, -9, 23],
+    ['Aldi', 31.20, 'groceries', main, -10, 18], ['Gym membership', 19.90, 'sport', main, -12, 7], ['Zara', 39.95, 'shopping', main, -13, 16],
+    ['Mensa', 3.40, 'eatingOut', neo, -14, 12], ['Pharmacy', 6.45, 'health', cash, -15, 11], ['Rent – WG room', 420, 'rent', main, -16, 9],
+    ['Deutschlandticket', 58, 'transport', main, -16, 9], ['Netflix', 4.99, 'subscriptions', main, -17, 8], ['Edeka', 27.80, 'groceries', main, -18, 19],
+    ['Burger place', 13.90, 'eatingOut', neo, -20, 20], ['Phone plan', 9.99, 'phone', main, -21, 8], ['Coffee', 3.20, 'coffee', cash, -22, 10],
+    ['Birthday gift', 22, 'gifts', neo, -24, 14], ['Lidl', 19.45, 'groceries', main, -26, 18], ['Mensa', 3.40, 'eatingOut', neo, -28, 12],
+    ['Flixbus home', 24.99, 'travel', main, -30, 7], ['REWE', 41.10, 'groceries', main, -33, 18], ['Concert ticket', 45, 'entertainment', neo, -36, 20],
+    ['Rent – WG room', 420, 'rent', main, -46, 9], ['Deutschlandticket', 58, 'transport', main, -46, 9], ['Aldi', 28.70, 'groceries', main, -40, 18],
+    ['H&M', 29.99, 'shopping', main, -42, 15], ['Mensa', 3.40, 'eatingOut', neo, -44, 12],
+  ];
+  // Pre-compensate so the opening balances above stay as today's balances.
+  exp.forEach(([title, amount, category, acc, off, h]) => {
+    acc.balance += amount;
+    addTx({ title, amount, type: 'expense', category, accountID: acc.id, date: day(off, h), note: '' });
+  });
+  [['Werkstudent salary', 780, 'salary', main, -17], ['From Mum & Dad', 250, 'allowance', main, -16], ['Tutoring', 60, 'sideHustle', cash, -8], ['Werkstudent salary', 780, 'salary', main, -47]]
+    .forEach(([title, amount, category, acc, off]) => {
+      acc.balance -= amount;
+      addTx({ title, amount, type: 'income', category, accountID: acc.id, date: day(off, 8), note: '' });
+    });
+
+  const nextPay = addDays(new Date(), 13);
+  d.payday = { label: 'Werkstudent salary', schedule: 'monthly', dayOfMonth: nextPay.getDate(), anchorDate: new Date().toISOString(), hour: 9, amount: 780, moveOffWeekends: true, accountID: main.id };
+  d.budgets = [['groceries', 180], ['eatingOut', 60], ['entertainment', 50], ['coffee', 15], ['shopping', 60]].map(([category, limit]) => ({ id: uid(), category, limit }));
+  const fut = n => addDays(startOfDay(new Date()), n).toISOString();
+  d.bills = [
+    ['Rent – WG room', 420, 'rent', 'monthly', 14], ['Deutschlandticket', 58, 'transport', 'monthly', 14], ['Spotify Student', 5.99, 'subscriptions', 'monthly', 27],
+    ['Netflix', 4.99, 'subscriptions', 'monthly', 13], ['Phone plan', 9.99, 'phone', 'monthly', 9], ['Gym membership', 19.90, 'sport', 'monthly', 2],
+    ['Semester fee', 312.50, 'education', 'semester', 48],
+  ].map(([name, amount, category, frequency, n]) => ({ id: uid(), name, amount, category, frequency, nextDue: fut(n), accountID: main.id, autoPay: false }));
+  d.goals = [
+    { id: uid(), name: 'Summer trip', emoji: '🏝️', target: 900, saved: 340, deadline: fut(160), style: 'sunset' },
+    { id: uid(), name: 'New laptop', emoji: '💻', target: 1200, saved: 515, deadline: fut(240), style: 'midnight' },
+    { id: uid(), name: 'Emergency fund', emoji: '🛟', target: 1000, saved: 600, deadline: null, style: 'mint' },
+  ];
+  d.ious = [
+    { id: uid(), person: 'Lena', amount: 18.50, direction: 'owedToMe', note: 'Pizza night', date: day(-3), settled: false },
+    { id: uid(), person: 'Jonas', amount: 12, direction: 'owedToMe', note: 'Concert drinks', date: day(-9), settled: false },
+    { id: uid(), person: 'Mara', amount: 7.40, direction: 'iOwe', note: 'Mensa lunch', date: day(-2), settled: false },
+  ];
+  d.accounts.forEach(a => { a.balance = round2(a.balance); });
+  store.save();
+}
+
+export function resetAll() {
+  const s = D().settings;
+  const d = emptyData();
+  d.settings = { ...d.settings, name: s.name, currency: s.currency, onboarded: true };
+  store.replace(d);
+}
