@@ -529,3 +529,9 @@ kbd { display: none; font: 600 11px ui-monospace, Menlo, monospace; padding: 2px
 [data-theme="royal"] .card { border-color: color-mix(in srgb, var(--accent) 14%, transparent); }
 [data-theme="mono"] .ring .bar { filter: none; }
 [data-theme="mono"] .card, [data-theme="mono"] .pill-btn { box-shadow: none; }
+
+[data-theme="toxic"] .hero .amount, [data-theme="toxic"] .ring .inner .num { text-shadow: 0 0 16px color-mix(in srgb, var(--accent) 55%, transparent); }
+[data-theme="toxic"] .card { border-color: color-mix(in srgb, var(--accent) 14%, transparent); }
+[data-theme="rosegold"] .card, [data-theme="desert"] .card { border-color: color-mix(in srgb, var(--accent) 12%, transparent); }
+[data-theme="midnight"] .glow::after { content: ''; position: absolute; inset: 0;
+  background-image: radial-gradient(1px 1px at 20% 35%, #fff, transparent), radial-gradient(1px 1px at 70% 20%, #fff, transparent), radial-gradient(1.5px 1.5px at 45% 70%, #cfe0ff, transparent), radial-gradient(1px 1px at 88% 64%, #fff, transparent); }
