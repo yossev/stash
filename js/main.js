@@ -139,6 +139,20 @@ Object.assign(app.actions, {
     renderScreen(entry);
     haptic(5);
   },
+  'open-recap': d => {
+    const key = M.monthKey(M.monthInterval(+d.offset).start);
+    if (+d.offset === -1 && D().settings.recapSeen !== key) { D().settings.recapSeen = key; store.save(); }
+    push('recap', { offset: +d.offset });
+  },
+  'recap-month': (d, el) => {
+    const entry = entryOf(el);
+    entry.params.offset = Math.min(+entry.params.offset + +d.d, 0);
+    renderScreen(entry);
+  },
+  'dismiss-recap': (d, el) => {
+    D().settings.recapSeen = M.monthKey(M.monthInterval(-1).start); store.save(); toast('Find recaps any time on the Spending tab', '✨');
+  },
+  'show-shortcuts': () => openSheet('shortcuts'),
   month: (d, el) => {
     const entry = entryOf(el);
     entry.params.offset = Math.min((entry.params.offset || 0) + +d.d, 0);
@@ -421,7 +435,54 @@ else if (D().settings.pinHash) showLock({ mode: 'unlock' });
 if (D().settings.onboarded && (bootAdded.length || M.isPaydayToday()))
   setTimeout(() => { confetti(); announceIncome(bootAdded) || toast("It's payday! 🎉", '💸'); }, 600);
 startAutoSync();
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && app.sheet) closeSheet(); });
+// ---------- Keyboard shortcuts (laptops) ----------
+
+const goTab = tab => { if (app.tab !== tab) switchTab(tab, true); document.querySelectorAll('#tabbar button[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab)); };
+const SHORTCUTS = [
+  ['N', 'New expense', () => openSheet('tx', { type: 'expense' })],
+  ['I', 'New income', () => openSheet('tx', { type: 'income' })],
+  ['T', 'Move money between accounts', () => openSheet('tx', { type: 'transfer' })],
+  ['A', 'Can I afford it?', () => openSheet('afford')],
+  ['W', 'Add to wishlist', () => openSheet('wish')],
+  ['/', 'Search transactions', () => {
+    goTab('home');
+    const top = app.stacks.home[app.stacks.home.length - 1];
+    if (top.view !== 'allTx') push('allTx');
+    setTimeout(() => app.stacks.home[app.stacks.home.length - 1].el.querySelector('input[data-param="q"]')?.focus(), 380);
+  }],
+  ['1', 'Home', () => goTab('home')],
+  ['2', 'Spending', () => goTab('spending')],
+  ['3', 'Payday', () => goTab('payday')],
+  ['4', 'Plan', () => goTab('plan')],
+  ['R', 'Monthly recap', () => { goTab('home'); app.actions['open-recap']({ offset: -1 }); }],
+  ['S', 'Settings', () => app.actions['side-settings']()],
+  ['H', 'Hide or show balances', () => app.actions['toggle-hide']()],
+  ['C', 'Sync with the cloud now', () => app.actions['cloud-sync']?.()],
+  ['⌫', 'Go back', () => { if (app.stacks[app.tab].length > 1) pop(); }],
+  ['Esc', 'Close a window', null],
+  ['?', 'Show these shortcuts', () => openSheet('shortcuts')],
+];
+
+app.sheets.shortcuts = {
+  title: () => 'Keyboard shortcuts',
+  render: () => `<div class="form">${SHORTCUTS.map(([k, label]) => `<div class="f"><span>${label}</span><kbd class="kbd-lg">${k}</kbd></div>`).join('')}</div>
+    <div class="form-note">Shortcuts work whenever you're not typing in a field.</div>`,
+};
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if (app.sheet) closeSheet(); else if (document.activeElement?.matches('input, textarea, select')) document.activeElement.blur(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (app.sheet || document.querySelector('.fullscreen, .action-wrap')) return;
+  const key = e.key === 'Backspace' ? '⌫' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  const sc = SHORTCUTS.find(([k, , run]) => run && k === key);
+  if (!sc) return;
+  e.preventDefault();
+  sc[2]();
+});
+
+// Switch between the phone-style Home and the wide dashboard when the window is resized.
+matchMedia('(min-width: 1180px)').addEventListener('change', () => app.stacks.home.forEach(entry => { if (entry.view === 'home') renderScreen(entry); }));
 setInterval(() => tickCountdown(document.querySelector('.tab.active') || document), 1000);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

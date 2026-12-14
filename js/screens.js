@@ -115,10 +115,25 @@ const installHint = () => isStandalone() || D().settings.installHintDismissed ? 
     <button class="tap muted" data-act="dismiss-install" style="align-self:flex-start;padding:2px">${icon('close', 18)}</button>
   </div>`;
 
+export const isWide = () => matchMedia('(min-width: 1180px)').matches;
+
+function recapCard() {
+  if (!M.recapDue()) return '';
+  const x = M.monthRecap(-1), name = x.r.start.toLocaleDateString(undefined, { month: 'long' });
+  return `<div class="card recap-card tap" data-act="open-recap" data-offset="-1">
+    <button class="tap recap-x" data-act="dismiss-recap" aria-label="Dismiss">${icon('close', 16)}</button>
+    <div class="recap-spark">✨</div>
+    <div class="grow"><b>Your ${name} recap is ready</b>
+      <div class="small" style="opacity:.85;margin-top:3px">You spent ${money(x.total, { decimals: false })}${x.change !== null ? `, ${Math.round(Math.abs(x.change) * 100)}% ${x.change <= 0 ? 'less' : 'more'} than the month before` : ''}. Tap to see it.</div></div>
+  </div>`;
+}
+
 app.views.home = {
   largeTitle: false,
   title: () => 'Home',
+  mount(el) { el.classList.toggle('dash', isWide()); },
   render() {
+    if (isWide()) return dashboard();
     const s = D().settings, m = M.monthInterval();
     const initials = (s.name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('') || 'S').toUpperCase();
     const h = new Date().getHours();
@@ -134,6 +149,7 @@ app.views.home = {
         <button class="nav-icon tap" data-act="toggle-hide">${icon(s.hideBalances ? 'eyeOff' : 'eye', 19)}</button>
       </div>
       ${installHint()}
+      ${recapCard()}
       <div class="hero">
         <div class="label">Total balance</div>
         <div class="amount num" data-act="toggle-hide" data-count="${M.totalBalance()}" data-key="total">${money(M.totalBalance())}</div>
@@ -204,6 +220,147 @@ app.views.home = {
 
 // ---------- Accounts ----------
 
+// ---------- Wide dashboard (big laptop screens) ----------
+
+function dashboard() {
+  const s = D().settings, m = M.monthInterval();
+  const initials = (s.name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('') || 'S').toUpperCase();
+  const h = new Date().getHours();
+  const greet = h >= 5 && h < 12 ? 'Good morning' : h < 17 && h >= 12 ? 'Good afternoon' : h < 22 && h >= 17 ? 'Good evening' : 'Up late?';
+  const nd = v => money(v, { decimals: false });
+  const cats = M.byCategory(m), total = cats.reduce((t, c) => t + c.amount, 0);
+  const days = M.daysUntilPayday(), safe = Math.max(M.safeToSpendPerDay(), 0), left = safe - M.spentToday();
+  const bills = M.billsBeforePayday().slice(0, 5);
+  const ins = M.insights();
+  const mp = new Date().getDate() / M.daysInMonth(new Date());
+  const head = (t, extra = '') => `<div class="dash-head"><b>${t}</b>${extra}</div>`;
+  const link = (label, act, attrs) => `<button class="tap dash-link" data-act="${act}" ${attrs}>${label}</button>`;
+
+  const balance = `<div class="card dash-balance">
+      <div class="muted small">Total balance</div>
+      <div class="amount num" data-act="toggle-hide" data-count="${M.totalBalance()}" data-key="total">${money(M.totalBalance())}</div>
+      <div class="chips"><span class="pos">↙ ${nd(M.earned(m))}</span><span class="neg">↗ ${nd(M.spent(m))}</span><span class="muted">this month</span></div>
+      <div class="quick">
+        <button class="tap" data-act="sheet" data-sheet="tx" data-type="expense"><div class="circle">${icon('plus', 20)}</div>Add<kbd>N</kbd></button>
+        <button class="tap" data-act="sheet" data-sheet="tx" data-type="income"><div class="circle">${icon('down', 20)}</div>Income<kbd>I</kbd></button>
+        <button class="tap" data-act="sheet" data-sheet="tx" data-type="transfer"><div class="circle">${icon('swap', 20)}</div>Move<kbd>T</kbd></button>
+        <button class="tap" data-act="sheet" data-sheet="afford"><div class="circle">🤔</div>Afford?<kbd>A</kbd></button>
+      </div></div>`;
+
+  const accounts = `<div class="card">${head('Accounts', link('See all', 'push', 'data-view="accounts"'))}
+      <div class="stack" style="gap:4px">${D().accounts.map(a => `
+        <button class="row tap dash-row" data-act="open-account" data-id="${a.id}">
+          <div class="acc-dot" style="background:${grad(a.style)}">${esc((a.bank || a.name)[0] || '•')}</div>
+          <div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:650">${esc(a.name)}</div><div class="muted small ellipsis">${esc(a.bank || '')}</div></div>
+          <b class="num bal">${money(a.balance)}</b></button>`).join('') || '<div class="muted small">No accounts yet.</div>'}
+        <button class="add-row tap" data-act="sheet" data-sheet="account">${icon('plus', 16)} Add account</button></div></div>`;
+
+  const recent = `<div class="card">${head('Recent', link('See all', 'push', 'data-view="allTx"'))}
+      ${D().transactions.length ? txList(D().transactions.slice(0, 8)) : '<div class="muted small">Nothing logged yet. Press N to add an expense.</div>'}</div>`;
+
+  const spending = `<div class="card">${head(`${m.start.toLocaleDateString(undefined, { month: 'long' })} spending`, link('Details', 'tab', 'data-tab="spending"'))}
+      ${total ? `<div class="dash-donut">
+        <div class="donut-wrap"><svg viewBox="0 0 250 250" class="donut">${donutPaths(cats, total, '')}</svg>
+          <div class="donut-center" style="padding:0 30px"><span class="muted small">Spent</span><span class="num" style="font-weight:750;font-size:19px">${nd(total)}</span></div></div>
+        <div class="grow stack" style="gap:9px">${cats.slice(0, 5).map(c => `
+          <button class="row tap" style="gap:8px;width:100%;text-align:left" data-act="push" data-view="category" data-cat="${c.category}" data-offset="0">
+            <span class="cat-dot" style="background:${CATS[c.category].color}"></span><span class="grow ellipsis small" style="font-weight:600">${CATS[c.category].title}</span>
+            <span class="num small" style="font-weight:650">${nd(c.amount)}</span></button>`).join('')}</div>
+      </div>` : '<div class="muted small">No spending this month yet.</div>'}</div>`;
+
+  const budgets = D().budgets.length ? `<div class="card">${head('Budgets', link('Plan', 'tab', 'data-tab="plan"'))}
+      <div class="stack" style="gap:12px">${D().budgets.map(b => {
+        const u = M.spentOn(b.category, m), r = b.limit ? u / b.limit : 0;
+        const col = r > 1 ? '#ff5c66' : r > mp + 0.1 ? '#ff9933' : CATS[b.category].color;
+        return `<div><div class="row small" style="margin-bottom:6px"><span class="grow" style="font-weight:600">${CATS[b.category].emoji} ${CATS[b.category].title}</span>
+          <span class="num ${r > 1 ? 'neg' : 'muted'}">${nd(u)} / ${nd(b.limit)}</span></div>${progress(r, col, 6)}</div>`;
+      }).join('')}</div></div>` : '';
+
+  const payday = M.hasPayday() ? `<button class="card dash-pay tap" data-act="tab" data-tab="payday">
+      ${ring(M.payCycleProgress(), 128, 12, ['var(--accent)', 'var(--accent-2)', 'var(--pos)'], `<b class="num" style="font-size:34px;line-height:1">${days}</b><div class="muted" style="font-size:12px;font-weight:600">${days === 1 ? 'day' : 'days'} to payday</div>`)}
+      <div class="grow" style="min-width:0">
+        <div class="num" style="font-family:ui-monospace,Menlo,monospace;font-size:14px;font-weight:600;color:var(--accent-2)" data-cd="short"></div>
+        <div class="ellipsis" style="font-weight:700;margin:6px 0 10px">${esc(M.nextPaydaySources().map(x => `${x.src.emoji} ${x.src.label}`).join(' + '))}</div>
+        <div class="row small" style="justify-content:space-between"><span class="muted">Safe / day</span><b class="num">${money(safe)}</b></div>
+        <div class="row small" style="justify-content:space-between;margin-top:4px"><span class="muted">Left today</span><b class="num ${left >= 0 ? 'pos' : 'neg'}">${money(left)}</b></div>
+      </div></button>`
+    : `<button class="card row tap" data-act="sheet" data-sheet="payday"><div style="font-size:30px">💸</div><div class="grow"><b>Set up your payday</b><div class="muted small">Get a countdown and a daily budget.</div></div></button>`;
+
+  const billsCard = `<div class="card">${head('Leaving before payday', `<span class="muted small num">${nd(M.billsBeforePaydayTotal())}</span>`)}
+      <div class="stack" style="gap:10px">${bills.length ? bills.map(b => `<div class="row small">${catIcon(b.category, 30)}<span class="grow ellipsis" style="font-weight:600">${esc(b.name)}</span>
+        <span class="muted">${M.relativeDay(b.nextDue)}</span><b class="num" style="min-width:64px;text-align:right">${money(b.amount)}</b></div>`).join('') : '<div class="muted small">No bills before your next payout 🙌</div>'}</div></div>`;
+
+  const insights = ins.length ? `<div class="card">${head('Insights')}<div class="stack" style="gap:14px">${ins.slice(0, 4).map(i => `
+      <div class="row" style="align-items:flex-start"><div class="badge-sm" style="background:${hexA(i.tint, 0.16)}">${i.emoji}</div>
+        <div class="grow"><div style="font-weight:650;font-size:14px">${esc(i.title)}</div><div class="muted small" style="line-height:1.35;margin-top:2px">${esc(i.detail)}</div></div></div>`).join('')}</div></div>` : '';
+
+  const tiles = `<div class="grid2">
+      <button class="card tile-btn tap" data-act="open-recap" data-offset="-1"><span class="tile-emoji">✨</span><b>Monthly recap</b><span class="muted small">Last month in a nutshell</span></button>
+      <button class="card tile-btn tap" data-act="push" data-view="achievements"><span class="tile-emoji">🏆</span><b>Achievements</b><span class="muted small">${Object.keys(D().achievements).length} of ${M.ACHIEVEMENTS.length}</span></button></div>`;
+
+  return `<div class="glow"></div>
+    <div class="home-head dash-top">
+      <button class="avatar tap" data-act="push" data-view="settings">${esc(initials)}</button>
+      <div class="grow"><div class="muted small">${greet}</div><div style="font-weight:750;font-size:20px">${esc(s.name || 'Welcome')}</div></div>
+      <button class="nav-icon tap" data-act="show-shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">${icon('keyboard', 19)}</button>
+      ${cloudButton()}
+      <button class="nav-icon tap" data-act="toggle-hide">${icon(s.hideBalances ? 'eyeOff' : 'eye', 19)}</button>
+    </div>
+    ${recapCard()}
+    <div class="dash-grid">
+      <div class="stack dash-col">${balance}${accounts}${recent}</div>
+      <div class="stack dash-col">${payday}${spending}${budgets}</div>
+      <div class="stack dash-col">${billsCard}${insights}${tiles}</div>
+    </div>`;
+}
+
+// ---------- Monthly recap ----------
+
+app.views.recap = {
+  title: p => M.monthInterval(+p.offset).start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }),
+  largeTitle: false,
+  render(p) {
+    p.offset = +(p.offset ?? -1);
+    const x = M.monthRecap(p.offset), name = x.r.start.toLocaleDateString(undefined, { month: 'long' });
+    const nd = v => money(v, { decimals: false });
+    const picker = `<div class="month-picker">
+      <button class="tap" data-act="recap-month" data-d="-1">${icon('chevronL', 20)}</button>
+      <b>${x.r.start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b>
+      <button class="tap" data-act="recap-month" data-d="1" ${p.offset >= 0 ? 'disabled' : ''}>${icon('chevronR', 20)}</button></div>`;
+    if (!x.txCount && !x.income) return picker + empty('🗓️', `Nothing logged in ${name}`, 'Once you log some spending, your recap shows up here.');
+    const fact = (emoji, label, value, sub = '') => `<div class="card recap-fact"><div class="recap-emoji">${emoji}</div><div class="muted small">${label}</div><div class="v">${value}</div>${sub ? `<div class="muted small">${sub}</div>` : ''}</div>`;
+    const top3 = x.cats.slice(0, 3);
+    return `${picker}
+      <div class="card recap-hero">
+        <div class="recap-kicker">${p.offset === 0 ? `${name} so far` : `Your ${name}`}</div>
+        <div class="muted" style="margin-top:14px">You spent</div>
+        <div class="recap-big num" data-count="${x.total}" data-key="recap-${p.offset}">${money(x.total)}</div>
+        ${x.change !== null ? `<div class="recap-chip ${x.change <= 0 ? 'good' : 'bad'}">${x.change <= 0 ? '▼' : '▲'} ${Math.round(Math.abs(x.change) * 100)}% vs ${M.monthInterval(p.offset - 1).start.toLocaleDateString(undefined, { month: 'long' })}</div>` : ''}
+        <div class="recap-verdict">${x.income > 0 ? (x.saved >= 0 ? `You kept <b class="pos">${nd(x.saved)}</b> of what came in 🌱` : `You spent <b class="neg">${nd(-x.saved)}</b> more than came in`) : `${x.txCount} expenses logged`}</div>
+      </div>
+      <div class="recap-grid">
+        ${fact('💰', 'Money in', nd(x.income))}
+        ${fact('📆', 'Daily average', money(x.avg))}
+        ${x.biggest ? fact('🧾', 'Biggest expense', money(x.biggest.amount), esc(x.biggest.title)) : ''}
+        ${x.topPlace ? fact('📍', 'Most visited', esc(x.topPlace.name), `${x.topPlace.count}× · ${nd(x.topPlace.total)}`) : ''}
+        ${x.busiestDay ? fact('📅', 'Big spending day', x.busiestDay) : ''}
+        ${x.budgets.length ? fact('🎯', 'Budgets kept', `${x.budgetsOk} of ${x.budgets.length}`, x.budgetsOk === x.budgets.length ? 'All on track 👏' : '') : ''}
+      </div>
+      ${top3.length ? `<div class="card section" style="margin-top:14px"><b style="font-size:17px">Where it went</b>
+        <div class="stack" style="margin-top:14px;gap:14px">${top3.map((c, i) => `<div class="row">
+          <span class="recap-rank">${['🥇', '🥈', '🥉'][i]}</span>${catIcon(c.category, 36)}
+          <div class="grow"><div class="row" style="gap:6px"><b class="grow">${CATS[c.category].title}</b><b class="num">${nd(c.amount)}</b></div>
+            <div style="margin-top:7px">${progress(c.amount / x.total, CATS[c.category].color, 6)}</div></div></div>`).join('')}</div></div>` : ''}
+      <div class="card section" style="margin-top:14px">
+        <div class="row"><b class="grow" style="font-size:17px">No-spend days</b><b class="num pos">${x.noSpendDays}</b><span class="muted small">/ ${x.days}</span></div>
+        <div class="nospend-dots">${x.dayDots.map((free, i) => `<i class="${free ? 'free' : ''}" title="${i + 1}"></i>`).join('')}</div>
+        <div class="muted small">Green days had no spending apart from bills.</div>
+      </div>
+      ${x.achievements.length ? `<div class="card section" style="margin-top:14px"><b style="font-size:17px">Unlocked this month</b>
+        <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px">${x.achievements.map(a => `<span class="chip">${a.emoji} ${a.title}</span>`).join('')}</div></div>` : ''}`;
+  },
+};
+
 app.views.accounts = {
   title: () => 'Accounts',
   right: () => `<button class="nav-icon tap" data-act="sheet" data-sheet="account">${icon('plus', 20)}</button>`,
@@ -273,6 +430,17 @@ function arcPath(cx, cy, r0, r1, a0, a1) {
   return `M${x0},${y0} A${r1},${r1} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${r0},${r0} 0 ${large} 0 ${x3},${y3} Z`;
 }
 
+export function donutPaths(cats, total, act = 'donut') {
+  let a = -Math.PI / 2;
+  const gap = cats.length > 1 ? 0.025 : 0;
+  return cats.map(c => {
+    const sweep = (c.amount / total) * Math.PI * 2;
+    const d = arcPath(125, 125, 84, 118, a + gap / 2, a + Math.max(sweep - gap / 2, gap / 2 + 0.001));
+    a += sweep;
+    return `<path d="${d}" fill="${CATS[c.category].color}" ${act ? `data-act="${act}" data-cat="${c.category}" data-amount="${c.amount}"` : ''}/>`;
+  }).join('');
+}
+
 app.views.spending = {
   title: () => 'Spending',
   render(p) {
@@ -290,15 +458,7 @@ app.views.spending = {
       <button class="tap" data-act="month" data-d="1" ${p.offset >= 0 ? 'disabled' : ''}>${icon('chevronR', 20)}</button></div>`;
     if (!total) return picker + empty('🍩', 'No spending this month', 'Expenses you log will be broken down here by category.');
 
-    // Donut
-    let a = -Math.PI / 2;
-    const gap = cats.length > 1 ? 0.025 : 0;
-    const paths = cats.map(c => {
-      const sweep = (c.amount / total) * Math.PI * 2;
-      const d = arcPath(125, 125, 84, 118, a + gap / 2, a + Math.max(sweep - gap / 2, gap / 2 + 0.001));
-      a += sweep;
-      return `<path d="${d}" fill="${CATS[c.category].color}" data-act="donut" data-cat="${c.category}" data-amount="${c.amount}"/>`;
-    }).join('');
+    const paths = donutPaths(cats, total);
     const change = lastTotal > 0 ? (total - lastTotal) / lastTotal : null;
 
     // Day-by-day bars
@@ -317,6 +477,8 @@ app.views.spending = {
     }, {})).sort((x, y) => y.total - x.total).slice(0, 5);
 
     return `${picker}
+      ${p.offset < 0 ? `<button class="card row tap recap-cta" style="width:100%;text-align:left;margin-bottom:14px" data-act="open-recap" data-offset="${p.offset}">
+        <div style="font-size:26px">✨</div><div class="grow"><b>${r.start.toLocaleDateString(undefined, { month: 'long' })} recap</b><div class="muted small">Your month in a nutshell</div></div><span class="muted">${icon('chevronR', 18)}</span></button>` : ''}
       <div class="card" style="padding:22px 16px 16px">
         <div class="donut-wrap"><svg viewBox="0 0 250 250" class="donut">${paths}</svg>
           <div class="donut-center" data-total="${total}">

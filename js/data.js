@@ -414,6 +414,43 @@ export function affordCheck(price) {
     meals: price / 3.5, savingDays: perDay > 0 ? Math.ceil(price / perDay) : null, perDay };
 }
 
+// ---------- Monthly recap ----------
+
+export const monthKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+export function monthRecap(offset = -1) {
+  const r = monthInterval(offset), prev = monthInterval(offset - 1);
+  const exp = txIn(r, 'expense');
+  const total = exp.reduce((t, x) => t + x.amount, 0), income = earned(r), prevTotal = spent(prev);
+  const cats = byCategory(r);
+  const biggest = exp.reduce((b, t) => (!b || t.amount > b.amount ? t : b), null);
+  const end = new Date(Math.min(r.end, Date.now()));
+  const days = Math.max(dayDiff(r.start, end) + (offset === 0 ? 1 : 0), 1);
+  const spendDays = new Set(exp.filter(t => !BILL_CATS.has(t.category)).map(t => new Date(t.date).getDate()));
+  const dayDots = Array.from({ length: days }, (_, i) => !spendDays.has(i + 1));
+  const places = Object.values(exp.reduce((acc, t) => { (acc[t.title] ??= { name: t.title, count: 0, total: 0, cat: t.category }); acc[t.title].count++; acc[t.title].total += t.amount; return acc; }, {}))
+    .sort((a, b) => b.count - a.count || b.total - a.total);
+  const byWeekday = Array(7).fill(0);
+  exp.filter(t => !BILL_CATS.has(t.category)).forEach(t => { byWeekday[new Date(t.date).getDay()] += t.amount; });
+  const wd = byWeekday.indexOf(Math.max(...byWeekday));
+  const budgets = D().budgets.map(b => ({ ...b, used: spentOn(b.category, r) }));
+  const achievements = ACHIEVEMENTS.filter(a => D().achievements[a.id] && inRange(D().achievements[a.id], r));
+  return {
+    r, offset, total, income, saved: income - total, change: prevTotal > 0 ? (total - prevTotal) / prevTotal : null, prevTotal,
+    cats, biggest, days, dayDots, noSpendDays: dayDots.filter(Boolean).length, avg: total / days, txCount: exp.length,
+    topPlace: places[0] || null, busiestDay: Math.max(...byWeekday) > 0 ? new Date(2024, 0, 7 + wd).toLocaleDateString(undefined, { weekday: 'long' }) : null,
+    budgets, budgetsOk: budgets.filter(b => b.used <= b.limit).length, achievements,
+  };
+}
+
+// Show last month's recap on Home during the first days of a new month, until it's opened or dismissed.
+export function recapDue() {
+  const now = new Date();
+  if (now.getDate() > 10) return false;
+  const last = monthInterval(-1);
+  return D().settings.recapSeen !== monthKey(last.start) && txIn(last, 'expense').length > 0;
+}
+
 // ---------- Achievements ----------
 
 const curSym = () => currencySymbol();
