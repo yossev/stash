@@ -516,3 +516,16 @@ kbd { display: none; font: 600 11px ui-monospace, Menlo, monospace; padding: 2px
 @media (max-width: 1400px) { .dash-grid { grid-template-columns: 1fr 1fr; } .dash-grid .dash-col:last-child { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; align-items: start; } }
 .dash-donut .donut-wrap { width: 170px; height: 170px; margin: 0; }
 @media (min-width: 900px) { .recap-grid { grid-template-columns: repeat(3, 1fr); } }
+
+/* More per-theme touches */
+[data-theme="aurora"] .glow { animation: aurora-shift 14s ease-in-out infinite alternate; }
+@keyframes aurora-shift { from { filter: blur(30px) hue-rotate(0deg); } to { filter: blur(36px) hue-rotate(70deg); } }
+[data-theme="galaxy"] .glow::after { content: ''; position: absolute; inset: 0;
+  background-image: radial-gradient(1.5px 1.5px at 12% 30%, #fff, transparent), radial-gradient(1px 1px at 38% 62%, #fff, transparent), radial-gradient(1.5px 1.5px at 66% 22%, #fff, transparent),
+    radial-gradient(1px 1px at 84% 58%, #fff, transparent), radial-gradient(1px 1px at 52% 80%, #fff, transparent), radial-gradient(1.5px 1.5px at 24% 76%, #fff, transparent); }
+[data-theme="arcade"] .hero .amount, [data-theme="arcade"] .ring .inner .num { text-shadow: 3px 3px 0 color-mix(in srgb, var(--accent-2) 60%, transparent); }
+[data-theme="arcade"] .card { border-color: color-mix(in srgb, var(--accent-2) 18%, transparent); }
+[data-theme="bloodmoon"] .hero .amount { text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 55%, transparent); }
+[data-theme="royal"] .card { border-color: color-mix(in srgb, var(--accent) 14%, transparent); }
+[data-theme="mono"] .ring .bar { filter: none; }
+[data-theme="mono"] .card, [data-theme="mono"] .pill-btn { box-shadow: none; }

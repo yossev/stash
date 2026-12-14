@@ -22,6 +22,21 @@ export const THEMES = {
   terminal: { name: 'Terminal',     emoji: '🖥️', bg: '#010702', surface: '#06140a', 'surface-hi': '#0b1f10', accent: '#00e83a', 'accent-2': '#7dff9e', pos: '#00ff41', neg: '#ff5555',
               stroke: 'rgba(0, 255, 65, 0.12)', text: '#c8ffd4', 'text-2': 'rgba(140, 255, 170, 0.58)', 'text-3': 'rgba(140, 255, 170, 0.3)', 'on-accent': '#001a07',
               font: 'ui-monospace, "SF Mono", Menlo, monospace' },
+  lavender: { name: 'Lavender',     emoji: '🪻', bg: '#0f0b17', surface: '#1b1528', 'surface-hi': '#271e38', accent: '#b8a4ff', 'accent-2': '#f0b6ff', pos: '#86efac', neg: '#ff7b9c',
+              text: '#f6f2ff', 'text-2': 'rgba(232, 222, 255, 0.6)', 'text-3': 'rgba(232, 222, 255, 0.32)', 'on-accent': '#1a1030' },
+  mint:     { name: 'Fresh Mint',   emoji: '🍃', bg: '#06110f', surface: '#0e1f1c', 'surface-hi': '#162d29', accent: '#2dd4bf', 'accent-2': '#a7f3d0', pos: '#6ee7b7', neg: '#fb7185', 'on-accent': '#032420' },
+  coffee:   { name: 'Coffee House', emoji: '☕', bg: '#120d0a', surface: '#201712', 'surface-hi': '#2d211a', accent: '#c8875a', 'accent-2': '#e9c79a', pos: '#9ccc65', neg: '#e57373',
+              stroke: 'rgba(255, 225, 190, 0.08)', text: '#fbf1e6', 'text-2': 'rgba(245, 225, 205, 0.58)', 'text-3': 'rgba(245, 225, 205, 0.32)', 'on-accent': '#1d120b' },
+  royal:    { name: 'Royal Gold',   emoji: '👑', bg: '#070b1a', surface: '#10172e', 'surface-hi': '#18213f', accent: '#e6c15a', 'accent-2': '#f6e3a1', pos: '#7ed6a4', neg: '#ff7a7a', 'on-accent': '#1a1405' },
+  arcade:   { name: 'Arcade',       emoji: '🕹️', bg: '#0b0820', surface: '#160f36', 'surface-hi': '#21174d', accent: '#ffd60a', 'accent-2': '#3df2ff', pos: '#3dff8f', neg: '#ff3d6e', 'on-accent': '#150f00',
+              stroke: 'rgba(61, 242, 255, 0.14)', font: 'ui-monospace, "SF Mono", Menlo, monospace' },
+  aurora:   { name: 'Aurora',       emoji: '🌌', bg: '#040d12', surface: '#0b1a22', 'surface-hi': '#12262f', accent: '#4ade80', 'accent-2': '#a78bfa', pos: '#4ade80', neg: '#f87171', 'on-accent': '#04170c' },
+  bloodmoon:{ name: 'Blood Moon',   emoji: '🌑', bg: '#0c0405', surface: '#1a0a0d', 'surface-hi': '#271015', accent: '#dc2626', 'accent-2': '#fb923c', pos: '#86c98a', neg: '#ff4d4d',
+              stroke: 'rgba(255, 80, 80, 0.10)', text: '#fdeeee', 'text-2': 'rgba(255, 215, 215, 0.55)', 'text-3': 'rgba(255, 215, 215, 0.3)' },
+  peach:    { name: 'Peach',        emoji: '🍑', bg: '#140d0c', surface: '#231715', 'surface-hi': '#31201d', accent: '#ff9e80', 'accent-2': '#ffd3b6', pos: '#8fd9a8', neg: '#ff6b81', 'on-accent': '#2a120b' },
+  galaxy:   { name: 'Galaxy',       emoji: '🪐', bg: '#05030f', surface: '#100b24', 'surface-hi': '#1a1236', accent: '#7c3aed', 'accent-2': '#ec4899', pos: '#34d399', neg: '#fb7185' },
+  mono:     { name: 'Monochrome',   emoji: '⚫', bg: '#000000', surface: '#111111', 'surface-hi': '#1c1c1c', accent: '#f2f2f2', 'accent-2': '#a3a3a3', pos: '#d4d4d4', neg: '#8a8a8a',
+              stroke: 'rgba(255, 255, 255, 0.09)', 'on-accent': '#000', glow: '0' },
 };
 
 const VARS = ['bg', 'surface', 'surface-hi', 'stroke', 'text', 'text-2', 'text-3', 'accent', 'accent-2', 'pos', 'neg', 'on-accent', 'glow', 'font'];
