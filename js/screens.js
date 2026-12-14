@@ -3,6 +3,8 @@ import { app, esc, icon } from './ui.js';
 import * as M from './data.js';
 import { store, CATS, CARD_STYLES, ACCOUNT_KINDS, BILL_FREQ, money } from './data.js';
 import { THEMES } from './themes.js';
+import * as S from './sync.js';
+import { cloudButton, syncLabel } from './cloud.js';
 
 const D = () => store.data;
 
@@ -107,7 +109,7 @@ const sectionHead = (title, btn, act, extra = '') =>
 
 const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const installHint = () => isStandalone() || D().settings.installHintDismissed ? '' : `
-  <div class="card row" style="margin-top:16px;position:relative;border-color:rgba(0,199,255,.35)">
+  <div class="card row phone-only" style="margin-top:16px;position:relative;border-color:rgba(0,199,255,.35)">
     <div style="font-size:26px">📲</div>
     <div class="grow small"><b style="font-size:15px">Install Stash</b><div class="muted" style="margin-top:3px;line-height:1.4">In Safari, tap <b>Share</b> → <b>Add to Home Screen</b> to use it like a real app.</div></div>
     <button class="tap muted" data-act="dismiss-install" style="align-self:flex-start;padding:2px">${icon('close', 18)}</button>
@@ -128,6 +130,7 @@ app.views.home = {
       <div class="home-head">
         <button class="avatar tap" data-act="push" data-view="settings">${esc(initials)}</button>
         <div class="grow"><div class="muted small">${greet}</div><div style="font-weight:750;font-size:17px">${esc(s.name || 'Welcome')}</div></div>
+        ${cloudButton()}
         <button class="nav-icon tap" data-act="toggle-hide">${icon(s.hideBalances ? 'eyeOff' : 'eye', 19)}</button>
       </div>
       ${installHint()}
@@ -614,6 +617,16 @@ app.views.settings = {
         <div class="f"><span>Name</span><input data-setting="name" value="${esc(s.name)}" placeholder="Your name" autocapitalize="words"></div>
         <div class="f"><span>Currency</span><select data-setting="currency">${CURRENCIES.map(c => `<option value="${c}" ${c === s.currency ? 'selected' : ''}>${c} · ${dn.of(c)}</option>`).join('')}</select></div>
       </div>
+      <div class="form-label section">Cloud sync</div>
+      ${!S.configured() ? `<div class="form"><div class="f"><span>☁️ Cloud sync</span><span class="muted">Not set up yet</span></div></div>`
+        : S.signedIn() ? `<div class="form">
+          <button class="f tap" style="width:100%" data-act="cloud-sync"><span>☁️ Save to cloud now</span><span class="muted small ellipsis" style="max-width:55%" data-sync-label>${esc(syncLabel())}</span></button>
+          <button class="f tap" style="width:100%" data-act="cloud-menu"><span>👤 ${esc(S.email())}</span><span class="muted">${icon('more', 18)}</span></button>
+        </div>
+        <div class="form-note">Changes upload by themselves a few seconds after you make them, and your other devices pick them up when you open Stash.</div>`
+        : `<div class="form"><button class="f tap" style="width:100%" data-act="cloud-login" data-type="signup"><span>☁️ Turn on cloud sync</span><span class="muted">${icon('chevronR', 18)}</span></button>
+          <button class="f tap" style="width:100%" data-act="cloud-login"><span>🔑 I already have a sync account</span><span class="muted">${icon('chevronR', 18)}</span></button></div>
+        <div class="form-note">Sync keeps your phone and laptop in step. Your data is encrypted on this device before it's uploaded.</div>`}
       <div class="form-label section">Appearance</div>
       <div class="form"><button class="f tap" style="width:100%" data-act="push" data-view="themes"><span>🎨 Theme</span><span class="muted row" style="gap:6px">${THEMES[s.theme]?.emoji || '💜'} ${esc(THEMES[s.theme]?.name || 'Stash')} ${icon('chevronR', 18)}</span></button></div>
       <div class="form-label section">Privacy</div>
@@ -633,7 +646,7 @@ app.views.settings = {
         <button class="f tap" style="width:100%" data-act="sample"><span>🪄 Load sample data</span></button>
         <button class="f tap" style="width:100%" data-act="erase"><span class="neg">🗑️ Erase all data</span></button>
       </div>
-      <div class="form-note">Stash keeps everything on this device only, in this app's storage. Save a backup now and then so you never lose it.</div>
+      <div class="form-note">${S.signedIn() ? 'Your data is on this device and encrypted in the cloud.' : "Stash keeps everything on this device only, in this app's storage."} Save a backup now and then so you never lose it.</div>
       <div class="muted small" style="text-align:center;margin-top:30px">Stash 1.0 · made for students</div>`;
   },
 };

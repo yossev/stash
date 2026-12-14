@@ -2,6 +2,8 @@
 import { app, esc, icon, initNav, push, pop, switchTab, renderScreen, rerenderAll, openSheet, renderSheet, updateSheetSave, closeSheet, actionSheet, toast, confetti, haptic } from './ui.js';
 import * as M from './data.js';
 import { applyTheme, THEMES } from './themes.js';
+import { startAutoSync } from './cloud.js';
+import { configured as syncConfigured } from './sync.js';
 import { store, CATS, money } from './data.js';
 import './screens.js';
 import './sheets.js';
@@ -152,6 +154,12 @@ Object.assign(app.actions, {
       <span style="font-size:24px">${CATS[d.cat].emoji}</span><span class="muted small">${CATS[d.cat].title}</span>
       <span class="v num">${money(+d.amount)}</span><span class="muted small" style="font-weight:650">${Math.round(+d.amount / total * 100)}% of spending</span>`;
     haptic(5);
+  },
+  'side-settings': () => {
+    // Sidebar Settings button on laptops: open Settings on the Home tab.
+    if (app.tab !== 'home') switchTab('home', true);
+    const top = app.stacks.home[app.stacks.home.length - 1];
+    if (top.view !== 'settings') push('settings');
   },
   'toggle-hide': () => { D().settings.hideBalances = !D().settings.hideBalances; store.save(); haptic(); },
   'set-theme': d => {
@@ -353,7 +361,7 @@ document.addEventListener('visibilitychange', () => {
 
 function showOnboarding() {
   const el = document.createElement('div');
-  el.className = 'fullscreen';
+  el.className = 'fullscreen onboarding';
   el.innerHTML = `<div class="glow"></div>
     <div class="ob-cards"><div style="background:linear-gradient(135deg,#0073ff,#00d9f2)"></div><div style="background:linear-gradient(135deg,#0da680,#73f2a6)"></div>
       <div style="background:linear-gradient(135deg,#6b4dff,#d959f2)"><span style="font-weight:700;opacity:.85">Stash</span><b style="font-size:28px">${money(1234.56, { hide: false })}</b></div></div>
@@ -364,6 +372,7 @@ function showOnboarding() {
     <div class="stack">
       <button class="pill-btn tap" data-ob="start">Get started</button>
       <button class="pill-btn secondary tap" data-ob="sample">Explore with sample data</button>
+      ${syncConfigured() ? '<button class="link-btn tap" data-act="cloud-login">☁️ I already use Stash on another device</button>' : ''}
     </div>`;
   document.getElementById('overlays').appendChild(el);
   setTimeout(() => el.querySelector('.ob-cards').classList.add('fan'), 250);
@@ -411,6 +420,8 @@ if (!D().settings.onboarded) showOnboarding();
 else if (D().settings.pinHash) showLock({ mode: 'unlock' });
 if (D().settings.onboarded && (bootAdded.length || M.isPaydayToday()))
   setTimeout(() => { confetti(); announceIncome(bootAdded) || toast("It's payday! 🎉", '💸'); }, 600);
+startAutoSync();
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && app.sheet) closeSheet(); });
 setInterval(() => tickCountdown(document.querySelector('.tab.active') || document), 1000);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
