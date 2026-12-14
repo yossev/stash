@@ -3,8 +3,8 @@
 import { store } from './data.js';
 
 // Supabase project. The publishable (anon) key is meant to be public; row-level security keeps each user's row private.
-let SUPABASE_URL = '';
-let SUPABASE_KEY = '';
+let SUPABASE_URL = 'https://vjtfsdcgqxdemyguhulo.supabase.co';
+let SUPABASE_KEY = 'sb_publishable_7iXpxKZ3YM3fHruX-vVmQQ_K69Ey8nN';
 // Local testing only: point at a mock server on this machine.
 if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   try { const dev = JSON.parse(localStorage.getItem('stash-sync-dev')); if (dev) ({ url: SUPABASE_URL, key: SUPABASE_KEY } = dev); } catch { /* none */ }
