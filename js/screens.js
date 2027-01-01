@@ -22,29 +22,36 @@ export const catIcon = (cat, size = 42) => {
   return `<div class="cat-icon" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.46)}px;background:${hexA(c.color, 0.17)}">${c.emoji}</div>`;
 };
 
+const bankNote = a => { const f = a.id ? M.inFunds(a.id) : 0; return f > 0 ? `<div class="in-bank num">${money(a.balance + f)} in bank</div>` : ''; };
+
 export function accCard(a, compact = false, act = 'open-account') {
   const [c0] = CARD_STYLES[a.style] || CARD_STYLES.aurora;
   return `<button class="acc-card tap ${compact ? 'compact' : ''}" data-act="${act}" data-id="${a.id}"
       style="background:${grad(a.style)};box-shadow:0 12px 28px ${hexA(c0, 0.33)}">
     <div class="top"><div class="kind">${ACCOUNT_KINDS[a.kind]?.emoji ?? '💳'}</div>${esc(a.bank)}
       ${a.lastFour ? `<span class="digits">•• ${esc(a.lastFour)}</span>` : ''}</div>
-    <div><div class="name">${esc(a.name)}</div><div class="bal num">${money(a.balance)}</div></div>
+    <div><div class="name">${esc(a.name)}</div><div class="bal num">${money(a.balance)}</div>${bankNote(a)}</div>
   </button>`;
 }
 
 export function txRow(tx, showAccount = true) {
   let iconHtml, sub;
   const time = new Date(tx.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (tx.type === 'transfer') {
+  const fund = tx.fundID && M.fund(tx.fundID);
+  if (tx.type === 'fund') {
+    iconHtml = `<div class="cat-icon" style="background:${hexA(CATS.savings.color, 0.16)};color:${CATS.savings.color}">${icon('lock', 18)}</div>`;
+    const acc = esc(M.account(tx.accountID)?.name ?? '');
+    sub = `${tx.dir === 'in' ? 'Set aside' : 'Taken out'}${acc ? ` · ${acc}` : ''}`;
+  } else if (tx.type === 'transfer') {
     iconHtml = `<div class="cat-icon" style="background:${hexA('#00c7ff', 0.16)};color:#00c7ff">${icon('swap', 19)}</div>`;
     sub = `${esc(M.account(tx.accountID)?.name ?? '?')} → ${esc(M.account(tx.toAccountID)?.name ?? '?')}`;
   } else {
     iconHtml = catIcon(tx.category);
     const acc = M.account(tx.accountID);
-    sub = showAccount && acc ? `${CATS[tx.category].title} · ${esc(acc.name)}` : `${CATS[tx.category].title} · ${time}`;
+    sub = fund ? `${CATS[tx.category].title} · from ${fund.emoji} ${esc(fund.name)}` : showAccount && acc ? `${CATS[tx.category].title} · ${esc(acc.name)}` : `${CATS[tx.category].title} · ${time}`;
   }
   const amt = tx.type === 'income' ? money(tx.amount, { sign: true }) : tx.type === 'expense' ? money(-tx.amount) : money(tx.amount);
-  return `<button class="tx tap" data-act="edit-tx" data-id="${tx.id}">
+  return `<button class="tx tap" data-act="${tx.type === 'fund' ? 'fund-tx' : 'edit-tx'}" data-id="${tx.id}">
     ${iconHtml}
     <div class="grow"><div class="t ellipsis">${esc(tx.title)}</div><div class="s ellipsis">${sub}</div></div>
     <div class="a num ${tx.type === 'income' ? 'pos' : ''}">${amt}</div>
@@ -65,7 +72,7 @@ export function txList(txs, showAccount = true) {
     return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
   };
   return `<div class="stack">${[...groups.entries()].sort((a, b) => b[0] - a[0]).map(([k, items]) => {
-    const net = items.filter(t => t.type !== 'transfer').reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
+    const net = items.filter(t => t.type !== 'transfer' && t.type !== 'fund').reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
     return `<div><div class="day-head"><span>${dayTitle(k)}</span><span class="num">${money(net, { sign: true })}</span></div>
       <div class="card tight">${items.map(t => txRow(t, showAccount)).join('<div class="divider"></div>')}</div></div>`;
   }).join('')}</div>`;
@@ -128,6 +135,78 @@ function recapCard() {
   </div>`;
 }
 
+// ---------- Funds: pieces shared by Home, Plan and the dashboard ----------
+
+const balanceLabel = () => M.totalInFunds() > 0 ? 'Available to spend' : 'Total balance';
+const fundsLine = () => M.totalInFunds() > 0 ? `<button class="funds-line tap num" data-act="push" data-view="funds">${icon('lock', 14)} ${money(M.totalInFunds())} in funds · ${money(M.totalBalance() + M.totalInFunds())} total</button>` : '';
+const fundPct = g => g.target > 0 ? Math.min(g.saved / g.target, 1) : 0;
+const fundColor = g => (CARD_STYLES[g.style] || CARD_STYLES.mint)[1];
+const fundMini = g => `<button class="card goal fund-mini tap" data-act="push" data-view="fund" data-id="${g.id}" style="border-color:${hexA(fundColor(g), 0.4)}">
+  <div class="bgtint" style="background:${grad(CARD_STYLES[g.style] ? g.style : 'mint')}"></div>
+  <b class="ellipsis" style="max-width:100%">${g.emoji} ${esc(g.name)}</b>
+  <span class="num" style="font-size:21px;font-weight:750">${money(g.saved)}</span>
+  ${g.target > 0 ? `<div style="width:100%">${progress(fundPct(g), fundColor(g), 6)}</div><span class="muted small">of ${money(g.target, { decimals: false })}</span>` : '<span class="muted small">No target</span>'}
+</button>`;
+function fundPace(g) {
+  if (!(g.target > 0)) return '';
+  if (g.saved >= g.target) return '<span class="pos small" style="font-weight:650">Target reached 🎉</span>';
+  if (!g.deadline) return '';
+  const weeks = Math.max(Math.ceil(M.dayDiff(new Date(), g.deadline) / 7), 1);
+  return `<span class="small ellipsis" style="font-weight:650;color:${fundColor(g)}">${money((g.target - g.saved) / weeks, { decimals: false })}/week to hit it</span>`;
+}
+
+function fundsList() {
+  if (!D().goals.length) return empty('🔒', 'Set money aside', "Make a fund for a trip, gifts or emergencies. Money you put in leaves your balance, so you don't spend it by accident.", 'Create a fund', 'sheet', 'data-sheet="goal"');
+  return `<div class="card"><div class="muted small">Set aside in funds</div><div class="num" style="font-size:32px;font-weight:750">${money(M.totalInFunds())}</div>
+      <div class="muted small" style="margin-top:4px">Not counted in the ${money(M.totalBalance())} you have to spend.</div></div>
+    <div class="grid2">${D().goals.map(g => `<div class="card goal tap" role="button" data-act="push" data-view="fund" data-id="${g.id}" style="border-color:${hexA(fundColor(g), 0.4)}">
+        <div class="bgtint" style="background:${grad(CARD_STYLES[g.style] ? g.style : 'mint')}"></div>
+        <span style="font-size:28px">${g.emoji}</span>
+        <b class="ellipsis">${esc(g.name)}</b>
+        <span class="num" style="font-size:21px;font-weight:750">${money(g.saved)}</span>
+        <span class="muted small">${g.target > 0 ? `of ${money(g.target, { decimals: false })} · ${Math.round(fundPct(g) * 100)}%` : 'No target'}</span>
+        ${g.target > 0 ? progress(fundPct(g), fundColor(g), 6) : ''}
+        ${fundPace(g)}
+        <button class="chip tap" style="margin-top:auto" data-act="sheet" data-sheet="fund" data-type="in" data-id="${g.id}">＋ Add money</button>
+      </div>`).join('')}</div>`;
+}
+
+app.views.funds = {
+  title: () => 'Funds',
+  right: () => `<button class="nav-icon tap" data-act="sheet" data-sheet="goal" aria-label="New fund">${icon('plus', 20)}</button>`,
+  render: () => `<div class="stack">${fundsList()}</div>`,
+};
+
+app.views.fund = {
+  title: p => M.fund(p.id)?.name ?? 'Fund',
+  largeTitle: false,
+  right: p => M.fund(p.id) ? `<button class="nav-icon tap" data-act="goal-menu" data-id="${p.id}" aria-label="Fund options">${icon('more', 20)}</button>` : '',
+  render(p) {
+    const g = M.fund(p.id);
+    if (!g) return empty('🔒', 'Fund removed', 'This fund no longer exists.');
+    const txs = D().transactions.filter(t => t.fundID === g.id);
+    const held = Object.entries(g.parts).filter(([id]) => M.account(id));
+    return `
+      <div class="card goal fund-hero" style="border-color:${hexA(fundColor(g), 0.4)}">
+        <div class="bgtint" style="background:${grad(CARD_STYLES[g.style] ? g.style : 'mint')}"></div>
+        <div style="font-size:50px;line-height:1.1">${g.emoji}</div>
+        <b style="font-size:17px">${esc(g.name)}</b>
+        <div class="num" style="font-size:40px;font-weight:750;letter-spacing:-1px">${money(g.saved)}</div>
+        ${g.target > 0 ? `<div style="width:100%;max-width:320px">${progress(fundPct(g), fundColor(g), 8)}</div>
+          <span class="muted small">${Math.round(fundPct(g) * 100)}% of ${money(g.target)}${g.deadline ? ` · by ${new Date(g.deadline).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}</span>` : ''}
+        ${fundPace(g)}
+      </div>
+      <div class="quick three">
+        <button class="tap" data-act="sheet" data-sheet="fund" data-type="in" data-id="${g.id}"><div class="circle">${icon('plus', 22)}</div>Add</button>
+        <button class="tap" data-act="fund-spend" data-id="${g.id}"><div class="circle">${icon('chart', 21)}</div>Spend</button>
+        <button class="tap" data-act="fund-out" data-id="${g.id}"><div class="circle">${icon('down', 22)}</div>Take out</button>
+      </div>
+      ${held.length ? `<div class="card section" style="margin-top:22px"><div class="muted small">Where this money sits</div>
+        <div class="stack" style="gap:8px;margin-top:10px">${held.map(([id, v]) => `<div class="row small"><span class="grow ellipsis" style="font-weight:600">${esc(M.account(id).name)}</span><b class="num">${money(v)}</b></div>`).join('')}</div></div>` : ''}
+      <div class="section">${txs.length ? sectionHead('History') + txList(txs) : empty('🧾', 'No history yet', "Money you add, spend or take out will show up here.")}</div>`;
+  },
+};
+
 app.views.home = {
   largeTitle: false,
   title: () => 'Home',
@@ -151,13 +230,14 @@ app.views.home = {
       ${installHint()}
       ${recapCard()}
       <div class="hero">
-        <div class="label">Total balance</div>
+        <div class="label">${balanceLabel()}</div>
         <div class="amount num" data-act="toggle-hide" data-count="${M.totalBalance()}" data-key="total">${money(M.totalBalance())}</div>
         <div class="chips">
           <span class="pos">↙ ${money(M.earned(m), { decimals: false })}</span>
           <span class="neg">↗ ${money(M.spent(m), { decimals: false })}</span>
           <span class="muted">this month</span>
         </div>
+        ${fundsLine()}
       </div>
       <div class="quick">
         <button class="tap" data-act="sheet" data-sheet="tx" data-type="expense"><div class="circle">${icon('plus', 22)}</div>Add</button>
@@ -192,6 +272,14 @@ app.views.home = {
         <button class="card tile-btn tap" data-act="push" data-view="achievements">
           <span class="tile-emoji">🏆</span><b>Achievements</b><span class="muted small">${Object.keys(D().achievements).length} of ${M.ACHIEVEMENTS.length} unlocked</span>
         </button>
+      </div>
+
+      <div class="section">
+        ${sectionHead('Funds', D().goals.length ? 'See all' : '', 'push', 'data-view="funds"')}
+        <div class="hscroll">
+          ${D().goals.map(fundMini).join('')}
+          <button class="add-card fund-add tap" data-act="sheet" data-sheet="goal" style="${D().goals.length ? '' : 'width:232px'}"><div class="circle">${icon('plus', 20)}</div>${D().goals.length ? 'New fund' : 'Set money aside'}</button>
+        </div>
       </div>
 
       <div class="section">
@@ -237,9 +325,10 @@ function dashboard() {
   const link = (label, act, attrs) => `<button class="tap dash-link" data-act="${act}" ${attrs}>${label}</button>`;
 
   const balance = `<div class="card dash-balance">
-      <div class="muted small">Total balance</div>
+      <div class="muted small">${balanceLabel()}</div>
       <div class="amount num" data-act="toggle-hide" data-count="${M.totalBalance()}" data-key="total">${money(M.totalBalance())}</div>
       <div class="chips"><span class="pos">↙ ${nd(M.earned(m))}</span><span class="neg">↗ ${nd(M.spent(m))}</span><span class="muted">this month</span></div>
+      ${fundsLine()}
       <div class="quick">
         <button class="tap" data-act="sheet" data-sheet="tx" data-type="expense"><div class="circle">${icon('plus', 20)}</div>Add<kbd>N</kbd></button>
         <button class="tap" data-act="sheet" data-sheet="tx" data-type="income"><div class="circle">${icon('down', 20)}</div>Income<kbd>I</kbd></button>
@@ -252,8 +341,16 @@ function dashboard() {
         <button class="row tap dash-row" data-act="open-account" data-id="${a.id}">
           <div class="acc-dot" style="background:${grad(a.style)}">${esc((a.bank || a.name)[0] || '•')}</div>
           <div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:650">${esc(a.name)}</div><div class="muted small ellipsis">${esc(a.bank || '')}</div></div>
-          <b class="num bal">${money(a.balance)}</b></button>`).join('') || '<div class="muted small">No accounts yet.</div>'}
+          <div style="text-align:right"><b class="num bal">${money(a.balance)}</b>${M.inFunds(a.id) > 0 ? `<div class="muted small num">${money(a.balance + M.inFunds(a.id))} in bank</div>` : ''}</div></button>`).join('') || '<div class="muted small">No accounts yet.</div>'}
         <button class="add-row tap" data-act="sheet" data-sheet="account">${icon('plus', 16)} Add account</button></div></div>`;
+
+  const funds = `<div class="card">${head('Funds', link('See all', 'push', 'data-view="funds"'))}
+      <div class="stack" style="gap:4px">${D().goals.slice(0, 5).map(g => `
+        <button class="row tap dash-row" data-act="push" data-view="fund" data-id="${g.id}">
+          <span style="font-size:22px;width:30px;text-align:center">${g.emoji}</span>
+          <div class="grow" style="min-width:0"><div class="row" style="gap:6px"><span class="grow ellipsis" style="font-weight:650">${esc(g.name)}</span><b class="num">${money(g.saved)}</b></div>
+            ${g.target > 0 ? `<div style="margin-top:7px">${progress(fundPct(g), fundColor(g), 5)}</div>` : ''}</div></button>`).join('')}
+        <button class="add-row tap" data-act="sheet" data-sheet="goal">${icon('plus', 16)} New fund</button></div></div>`;
 
   const recent = `<div class="card">${head('Recent', link('See all', 'push', 'data-view="allTx"'))}
       ${D().transactions.length ? txList(D().transactions.slice(0, 8)) : '<div class="muted small">Nothing logged yet. Press N to add an expense.</div>'}</div>`;
@@ -309,7 +406,7 @@ function dashboard() {
     ${recapCard()}
     <div class="dash-grid">
       <div class="stack dash-col">${balance}${accounts}${recent}</div>
-      <div class="stack dash-col">${payday}${spending}${budgets}</div>
+      <div class="stack dash-col">${payday}${funds}${spending}${budgets}</div>
       <div class="stack dash-col">${billsCard}${insights}${tiles}</div>
     </div>`;
 }
@@ -369,7 +466,7 @@ app.views.accounts = {
       <div style="text-align:center;margin-bottom:20px">
         <div class="muted small">Across ${D().accounts.length} account${D().accounts.length === 1 ? '' : 's'}</div>
         <div class="num" style="font-size:40px;font-weight:750;margin:2px 0">${money(M.totalBalance())}</div>
-        ${M.totalInVaults() > 0 ? `<div class="pos small" style="font-weight:600">+ ${money(M.totalInVaults())} in vaults</div>` : ''}
+        ${fundsLine()}
       </div>
       <div class="stack">${D().accounts.map(a => accCard(a)).join('')}
         <button class="pill-btn secondary tap" data-act="sheet" data-sheet="account">＋ Add account</button>
@@ -386,7 +483,7 @@ app.views.account = {
     const txs = D().transactions.filter(t => t.accountID === a.id || t.toAccountID === a.id);
     const m = M.monthInterval();
     const inM = txs.filter(t => new Date(t.date) >= m.start && (t.type === 'income' || t.toAccountID === a.id)).reduce((s, t) => s + t.amount, 0);
-    const outM = txs.filter(t => new Date(t.date) >= m.start && t.accountID === a.id && t.type !== 'income').reduce((s, t) => s + t.amount, 0);
+    const outM = txs.filter(t => new Date(t.date) >= m.start && t.accountID === a.id && t.type !== 'income' && t.type !== 'fund').reduce((s, t) => s + t.amount, 0);
     return `
       ${accCard(a, false, 'sheet" data-sheet="account')}
       <div class="quick">
@@ -415,7 +512,7 @@ app.views.allTx = {
   },
   partial(p) {
     const q = p.q.toLowerCase();
-    const txs = D().transactions.filter(t => (p.filter === 'all' || t.type === p.filter) &&
+    const txs = D().transactions.filter(t => (p.filter === 'all' || t.type === p.filter || (p.filter === 'transfer' && t.type === 'fund')) &&
       (!q || t.title.toLowerCase().includes(q) || CATS[t.category].title.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q)));
     return txs.length ? txList(txs) : empty('🔍', 'No matches', 'Try another search or filter.');
   },
@@ -651,7 +748,7 @@ app.views.plan = {
   right: p => `<button class="nav-icon tap" data-act="plan-add" data-section="${p.section || 'budgets'}">${icon('plus', 20)}</button>`,
   render(p) {
     p.section ??= 'budgets';
-    const seg = segmented('plan', [{ value: 'budgets', label: 'Budgets' }, { value: 'bills', label: 'Bills' }, { value: 'vaults', label: 'Vaults' }, { value: 'split', label: 'Split' }, { value: 'wishlist', label: 'Wishlist' }], p.section, 'set-param', 'data-param="section"');
+    const seg = segmented('plan', [{ value: 'budgets', label: 'Budgets' }, { value: 'bills', label: 'Bills' }, { value: 'funds', label: 'Funds' }, { value: 'split', label: 'Split' }, { value: 'wishlist', label: 'Wishlist' }], p.section, 'set-param', 'data-param="section"');
     return seg + `<div class="stack" style="margin-top:18px">${this[p.section]()}</div>`;
   },
 
@@ -694,31 +791,7 @@ app.views.plan = {
       }).join('<div class="divider"></div>')}</div>`;
   },
 
-  vaults() {
-    if (!D().goals.length) return empty('🔐', 'Save for something', 'Create vaults for a trip, a new laptop or an emergency fund and watch them fill up.', 'Create a vault', 'sheet', 'data-sheet="goal"');
-    return `<div class="card"><div class="muted small">Saved in vaults</div><div class="num" style="font-size:32px;font-weight:750">${money(M.totalInVaults())}</div></div>
-      <div class="grid2">${D().goals.map(g => {
-        const pr = g.target ? Math.min(g.saved / g.target, 1) : 0;
-        const [c0, c1] = CARD_STYLES[g.style] || CARD_STYLES.mint;
-        let foot = '';
-        if (pr >= 1) foot = '<span class="pos small" style="font-weight:650">Goal reached 🎉</span>';
-        else if (g.deadline) {
-          const weeks = Math.max(Math.ceil(M.dayDiff(new Date(), g.deadline) / 7), 1);
-          foot = `<span class="small ellipsis" style="font-weight:650;color:${c1}">${money((g.target - g.saved) / weeks, { decimals: false })}/week to hit it</span>`;
-        }
-        return `<div class="card goal" style="border-color:${hexA(c0, 0.4)}">
-          <div class="bgtint" style="background:${grad(g.style)}"></div>
-          <div class="row" style="justify-content:space-between"><span style="font-size:28px">${g.emoji}</span>
-            <button class="tap muted" data-act="goal-menu" data-id="${g.id}" style="padding:4px">${icon('more', 20)}</button></div>
-          <b class="ellipsis">${esc(g.name)}</b>
-          <span class="num" style="font-size:21px;font-weight:750">${money(g.saved, { decimals: false })}</span>
-          <span class="muted small">of ${money(g.target, { decimals: false })} · ${Math.round(pr * 100)}%</span>
-          ${progress(pr, c1, 6)}
-          ${foot}
-          <button class="chip tap" style="margin-top:4px" data-act="sheet" data-sheet="fund" data-id="${g.id}">＋ Add money</button>
-        </div>`;
-      }).join('')}</div>`;
-  },
+  funds: () => fundsList(),
 
   wishlist() {
     if (!D().wishlist.length) return empty('⭐', 'Your wishlist', "Save things you want and Stash tells you when you can afford them, and how long it'd take to save up.", 'Add a wish', 'sheet', 'data-sheet="wish"');
@@ -866,7 +939,7 @@ app.views.tips = {
       ['🎓', 'BAföG & scholarships', "Apply for BAföG even if you're unsure. Also look at Deutschlandstipendium and foundation scholarships."],
       ['🏷️', 'Student discounts', 'Spotify, Apple Music, Amazon Prime, Adobe, GitHub, museums and cinemas all have student prices. Always ask!'],
       ['🔁', 'Audit your subscriptions', "Check the Bills tab every few months and cancel anything you didn't use in the last 30 days."],
-      ['💸', 'Pay yourself first', "On payday move a fixed amount into a vault straight away, even €20. You won't miss what you don't see."],
+      ['💸', 'Pay yourself first', "On payday move a fixed amount into a fund straight away, even €20. You won't miss what you don't see."],
       ['🛒', 'Shop with a list', 'Plan meals for the week, shop at Aldi/Lidl and avoid shopping hungry. Basic, but it works.'],
       ['🧾', 'File a tax return', 'Working student? You may get tax back, and uni costs can count as expenses for later years.'],
       ['🤝', 'Settle up quickly', 'Use Split to log who owes what straight away. Small IOUs add up and are easy to forget.'],

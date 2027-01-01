@@ -118,7 +118,32 @@ function normalize(d) {
   }
   delete out.payday;
   out.paydays = out.paydays.map(p => ({ ...PAYDAY_DEFAULTS, ...p }));
+  upgradeFunds(out);
   return out;
+}
+
+// Funds used to be called vaults. Each fund now remembers which account its money came from
+// (`parts`, keyed by account id, '' = unknown), and putting money in no longer counts as spending.
+function upgradeFunds(d) {
+  const cents = v => Math.round(v * 100) / 100;
+  d.goals.filter(g => !g.parts).forEach(g => {
+    const moved = {};
+    const label = `${g.emoji} ${g.name}`;
+    d.transactions.forEach(t => {
+      const into = t.type === 'expense' && t.category === 'savings' && t.title === `To ${label}`;
+      const out = t.type === 'income' && t.category === 'otherIncome' && t.title === `From ${label}`;
+      if (!into && !out) return;
+      Object.assign(t, { type: 'fund', dir: into ? 'in' : 'out', fundID: g.id, category: 'savings', split: { [t.accountID]: t.amount } });
+      moved[t.accountID] = (moved[t.accountID] || 0) + (into ? t.amount : -t.amount);
+    });
+    g.parts = {};
+    let left = cents(g.saved || 0);
+    Object.entries(moved).forEach(([id, v]) => {
+      const take = cents(Math.min(v, left));
+      if (take > 0) { g.parts[id] = take; left = cents(left - take); }
+    });
+    if (left > 0) g.parts[''] = left;
+  });
 }
 
 const D = () => store.data;
@@ -183,11 +208,54 @@ export function relativeDay(date) {
 
 export const account = id => D().accounts.find(a => a.id === id);
 export const totalBalance = () => D().accounts.filter(a => a.includeInTotal !== false).reduce((s, a) => s + a.balance, 0);
-export const totalInVaults = () => D().goals.reduce((s, g) => s + g.saved, 0);
+export const totalInFunds = () => round2(D().goals.reduce((s, g) => s + g.saved, 0));
+export const fund = id => D().goals.find(g => g.id === id);
+// Money set aside in funds that still sits in this bank account.
+export const inFunds = accountID => round2(D().goals.reduce((s, g) => s + (g.parts?.[accountID] || 0), 0));
 
 const signed = tx => (tx.type === 'income' ? tx.amount : -tx.amount);
 
+// Works out which accounts' money leaves a fund: the preferred account first, then the biggest shares.
+function drawFrom(g, amount, prefer) {
+  const split = {};
+  let left = round2(amount);
+  Object.keys(g.parts).sort((a, b) => (b === prefer) - (a === prefer) || g.parts[b] - g.parts[a]).forEach(id => {
+    const take = round2(Math.min(g.parts[id], left));
+    if (take > 0) { split[id] = take; left = round2(left - take); }
+  });
+  return split;
+}
+function addParts(g, split, k) {
+  Object.entries(split).forEach(([id, v]) => {
+    const key = id && !account(id) ? '' : id; // that account may have been deleted since
+    g.parts[key] = round2((g.parts[key] || 0) + v * k);
+    if (!g.parts[key]) delete g.parts[key];
+  });
+  g.saved = round2(Object.values(g.parts).reduce((t, v) => t + v, 0));
+}
+
+// k = 1 applies the move, -1 undoes it.
+function applyFundTx(tx, g, k) {
+  if (tx.type === 'fund') {
+    const a = account(tx.accountID);
+    if (a) a.balance = round2(a.balance + (tx.dir === 'in' ? -1 : 1) * tx.amount * k);
+  }
+  if (tx.dir === 'in') {
+    if (k > 0) addParts(g, { [tx.accountID || '']: tx.amount }, 1);
+    else addParts(g, drawFrom(g, tx.amount, tx.accountID || ''), -1);
+    return;
+  }
+  // Taking money out, or spending it straight from the fund (the account balance already went down when it was put in).
+  if (k > 0) { tx.split = drawFrom(g, tx.amount, tx.accountID || ''); addParts(g, tx.split, -1); }
+  else addParts(g, tx.split || { [tx.accountID || '']: tx.amount }, 1);
+}
+
 function applyTx(tx, k) {
+  if (tx.type === 'fund' || tx.fundID) {
+    const g = fund(tx.fundID);
+    if (g) return applyFundTx(tx, g, k);
+    if (tx.type === 'fund') return;
+  }
   const a = account(tx.accountID);
   if (a) a.balance = round2(a.balance + signed(tx) * k);
   if (tx.type === 'transfer') {
@@ -220,6 +288,7 @@ export function deleteTx(id) {
 }
 export function deleteAccount(id) {
   D().accounts = D().accounts.filter(a => a.id !== id);
+  D().goals.forEach(g => { const v = g.parts[id]; if (v) { delete g.parts[id]; g.parts[''] = round2((g.parts[''] || 0) + v); } });
   D().transactions = D().transactions.filter(t => t.accountID !== id && t.toAccountID !== id);
 }
 
@@ -302,10 +371,10 @@ export const isPaydayToday = () => D().paydays.some(s => { const p = prevPayFor(
 export const billsBeforePayday = () => D().bills.filter(b => new Date(b.nextDue) <= nextPayday()).sort((a, b) => new Date(a.nextDue) - new Date(b.nextDue));
 export const billsBeforePaydayTotal = () => billsBeforePayday().reduce((s, b) => s + b.amount, 0);
 export const safeToSpendPerDay = () => (totalBalance() - billsBeforePaydayTotal()) / Math.max(daysUntilPayday(), 1);
-export const spentToday = () => D().transactions.filter(t => t.type === 'expense' && isSameDay(t.date, new Date())).reduce((s, t) => s + t.amount, 0);
+export const spentToday = () => D().transactions.filter(t => t.type === 'expense' && !t.fundID && isSameDay(t.date, new Date())).reduce((s, t) => s + t.amount, 0);
 export function dailyBurnRate() {
   const start = addDays(new Date(), -30);
-  return D().transactions.filter(t => t.type === 'expense' && new Date(t.date) >= start && !BILL_CATS.has(t.category))
+  return D().transactions.filter(t => t.type === 'expense' && !t.fundID && new Date(t.date) >= start && !BILL_CATS.has(t.category))
     .reduce((s, t) => s + t.amount, 0) / 30;
 }
 export const projectedAtPayday = () => totalBalance() - billsBeforePaydayTotal() - dailyBurnRate() * daysUntilPayday();
@@ -376,15 +445,28 @@ export function processAutoPay() {
   if (changed || added.length) store.save();
   return added;
 }
-export function fundGoal(id, amount, accountID) {
-  const g = D().goals.find(x => x.id === id);
-  if (!g) return;
-  g.saved = Math.max(round2(g.saved + amount), 0);
-  if (accountID) addTx({
-    title: `${amount >= 0 ? 'To' : 'From'} ${g.emoji} ${g.name}`, amount: Math.abs(amount),
-    type: amount >= 0 ? 'expense' : 'income', category: amount >= 0 ? 'savings' : 'otherIncome',
-    accountID, date: new Date().toISOString(), note: '',
+
+// ---------- Funds ----------
+
+export function moveFund(id, dir, amount, accountID) {
+  const g = fund(id);
+  amount = round2(dir === 'out' ? Math.min(amount, g.saved) : amount);
+  if (!(amount > 0)) return;
+  addTx({ title: `${dir === 'in' ? 'To' : 'From'} ${g.emoji} ${g.name}`, amount, type: 'fund', dir, fundID: id, category: 'savings',
+    accountID: accountID || null, date: new Date().toISOString(), note: '' });
+}
+// A top-up can only be undone while the fund still holds that much.
+export const canUndo = tx => { const g = fund(tx.fundID); return !!g && (tx.dir === 'out' ? (!tx.accountID || !!account(tx.accountID)) : g.saved >= tx.amount); };
+
+// Puts what's left back into an account (or nowhere) and removes the fund. Its past purchases stay as normal expenses.
+export function deleteFund(id, accountID) {
+  if (accountID) moveFund(id, 'out', fund(id).saved, accountID);
+  D().transactions.forEach(t => {
+    if (t.type !== 'expense' || t.fundID !== id) return;
+    t.accountID = Object.keys(t.split || {}).find(k => account(k)) || t.accountID;
+    delete t.fundID; delete t.split;
   });
+  D().goals = D().goals.filter(g => g.id !== id);
 }
 
 // ---------- Can I afford it? ----------
@@ -470,11 +552,11 @@ export const ACHIEVEMENTS = [
     return [ok ? 1 : 0, 1];
   }],
   ['bills-3', '🗓️', 'No surprises', () => 'Track 3 bills', d => [d.bills.length, 3]],
-  ['vault', '🔐', 'Saver', () => 'Create a vault', d => [d.goals.length, 1]],
-  ['saved-100', '💶', 'First hundred', () => `Save ${curSym()}100 in vaults`, () => [totalInVaults(), 100]],
-  ['saved-500', '💰', 'Half a grand', () => `Save ${curSym()}500 in vaults`, () => [totalInVaults(), 500]],
-  ['saved-1000', '💎', 'Four digits', () => `Save ${curSym()}1,000 in vaults`, () => [totalInVaults(), 1000]],
-  ['goal-done', '🏁', 'Goal crushed', () => 'Fill a vault to its target', d => [d.goals.some(g => g.target > 0 && g.saved >= g.target) ? 1 : 0, 1]],
+  ['vault', '🔐', 'Saver', () => 'Create a fund', d => [d.goals.length, 1]],
+  ['saved-100', '💶', 'First hundred', () => `Save ${curSym()}100 in funds`, () => [totalInFunds(), 100]],
+  ['saved-500', '💰', 'Half a grand', () => `Save ${curSym()}500 in funds`, () => [totalInFunds(), 500]],
+  ['saved-1000', '💎', 'Four digits', () => `Save ${curSym()}1,000 in funds`, () => [totalInFunds(), 1000]],
+  ['goal-done', '🏁', 'Goal crushed', () => 'Fill a fund to its target', d => [d.goals.some(g => g.target > 0 && g.saved >= g.target) ? 1 : 0, 1]],
   ['nospend-3', '🧘', 'Chill streak', () => '3 no-spend days in a row', () => [noSpendStreak(), 3]],
   ['nospend-7', '🔥', 'Iron wallet', () => '7 no-spend days in a row', () => [noSpendStreak(), 7]],
   ['positive-month', '📈', 'In the green', () => 'Earn more than you spend in a month', () => {
@@ -607,6 +689,8 @@ export function loadSampleData() {
     { id: uid(), person: 'Mara', amount: 7.40, direction: 'iOwe', note: 'Mensa lunch', date: day(-2), settled: false },
   ];
   d.accounts.forEach(a => { a.balance = round2(a.balance); });
+  const from = [main.id, save.id, save.id];
+  d.goals.forEach((g, i) => { g.parts = { [from[i]]: g.saved }; });
   store.save();
 }
 

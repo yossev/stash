@@ -38,6 +38,9 @@ const focusAmount = body => { const i = body.querySelector('.amount-input input'
 
 const QUICK = [['Mensa', 3.5, 'eatingOut'], ['Coffee', 3.8, 'coffee'], ['Groceries', 20, 'groceries'], ['Döner', 7.5, 'eatingOut'], ['Drinks', 12, 'entertainment'], ['Snacks', 4, 'groceries']];
 
+// What a fund can pay for. When editing, the original amount counts as still being there.
+const fundLimit = s => Math.round(((M.fund(s.fundID)?.saved ?? 0) + (s.existing ? D().transactions.find(t => t.id === s.id)?.amount ?? 0 : 0)) * 100) / 100;
+
 app.sheets.tx = {
   init(p) {
     if (p.id) {
@@ -46,23 +49,25 @@ app.sheets.tx = {
     }
     const type = p.type || 'expense';
     const accountID = p.account || D().accounts[0]?.id || '';
-    return { type, amount: p.amount ? editText(+p.amount) : '', title: p.title || '', category: p.category || (type === 'income' ? 'salary' : 'groceries'), accountID, wish: p.wish || null,
+    return { type, amount: p.amount ? editText(+p.amount) : '', title: p.title || '', category: p.category || (type === 'income' ? 'salary' : 'groceries'), accountID, wish: p.wish || null, fundID: p.fund || null,
       toAccountID: type === 'transfer' ? (D().accounts.find(a => a.id !== accountID)?.id ?? '') : '',
       date: toLocalInput(new Date()), note: '' };
   },
-  title: s => s.existing ? 'Edit' : `New ${s.type}`,
-  canSave: s => parseMoney(s.amount) > 0 && s.accountID && (s.type !== 'transfer' || (s.toAccountID && s.toAccountID !== s.accountID)),
+  title: s => s.existing ? 'Edit' : s.fundID ? 'Spend from fund' : `New ${s.type}`,
+  canSave: s => s.fundID ? parseMoney(s.amount) > 0 && parseMoney(s.amount) <= fundLimit(s) : parseMoney(s.amount) > 0 && s.accountID && (s.type !== 'transfer' || (s.toAccountID && s.toAccountID !== s.accountID)),
   render(s) {
-    if (!D().accounts.length) return `<div class="card empty"><div class="big">💳</div><h3>Add an account first</h3><p>Transactions need an account to come from.</p>
+    const f = s.fundID && M.fund(s.fundID);
+    if (!D().accounts.length && !f) return `<div class="card empty"><div class="big">💳</div><h3>Add an account first</h3><p>Transactions need an account to come from.</p>
       <button class="pill-btn tap" data-act="sheet" data-sheet="account">Add account</button></div>`;
     return `
-      ${segmented('txtype', [{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfer' }], s.type, 'set', 'data-key="type"')}
+      ${f ? '' : segmented('txtype', [{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfer' }], s.type, 'set', 'data-key="type"')}
       ${amountField('amount', s.amount, s.type === 'income' ? 'var(--pos)' : '#fff')}
-      ${s.type === 'expense' && !s.existing ? `<div class="hscroll" style="padding-bottom:4px">${QUICK.map(([t, a, c]) =>
+      ${f ? `<div class="small" id="fund-note" style="text-align:center">${limitNote(parseMoney(s.amount), fundLimit(s), 'in this fund')}</div>` : ''}
+      ${s.type === 'expense' && !s.existing && !f ? `<div class="hscroll" style="padding-bottom:4px">${QUICK.map(([t, a, c]) =>
         `<button class="chip tap" data-act="quick-add" data-title="${t}" data-amount="${a}" data-cat="${c}">${CATS[c].emoji} ${t} · ${money(a, { hide: false })}</button>`).join('')}</div>` : ''}
       <div class="form">
         ${field('Title', textInput('title', s.title, s.type === 'transfer' ? 'Transfer' : 'e.g. REWE'))}
-        ${field(s.type === 'transfer' ? 'From' : 'Account', select('accountID', accountOptions('Choose'), s.accountID))}
+        ${f ? field('Paid from', `<b class="ellipsis">${f.emoji} ${esc(f.name)}</b>`) : field(s.type === 'transfer' ? 'From' : 'Account', select('accountID', accountOptions('Choose'), s.accountID))}
         ${s.type === 'transfer' ? field('To', select('toAccountID', accountOptions('Choose'), s.toAccountID)) : ''}
         ${field('Date', `<input type="datetime-local" data-bind="date" value="${s.date}">`)}
         ${field('Note', textInput('note', s.note, 'Optional'))}
@@ -77,6 +82,10 @@ app.sheets.tx = {
       if (s.type === 'transfer' && !s.toAccountID) s.toAccountID = D().accounts.find(a => a.id !== s.accountID)?.id ?? '';
     }
   },
+  onInput(s, key, body) {
+    const note = key === 'amount' && s.fundID && body.querySelector('#fund-note');
+    if (note) note.innerHTML = limitNote(parseMoney(s.amount), fundLimit(s), 'in this fund');
+  },
   mount(body, s) { if (!s.existing && !s.amount) focusAmount(body); },
   save(s) {
     const tx = {
@@ -84,6 +93,7 @@ app.sheets.tx = {
       title: s.title.trim() || (s.type === 'transfer' ? 'Transfer' : CATS[s.category].title),
       amount: parseMoney(s.amount), type: s.type,
       category: s.type === 'transfer' ? 'other' : s.category,
+      ...(s.fundID && { fundID: s.fundID }),
       accountID: s.accountID, toAccountID: s.type === 'transfer' ? s.toAccountID : null,
       date: new Date(s.date).toISOString(), note: s.note,
     };
@@ -112,24 +122,25 @@ const BANKS = ['Sparkasse', 'N26', 'Revolut', 'ING', 'DKB', 'Commerzbank', 'Deut
 app.sheets.account = {
   init(p) {
     const a = p.id ? M.account(p.id) : null;
-    if (a) return { ...a, existing: true, balance: a.balance.toFixed(2) };
+    if (a) return { ...a, existing: true, held: M.inFunds(a.id), balance: (a.balance + M.inFunds(a.id)).toFixed(2) };
     const styles = Object.keys(CARD_STYLES);
     return { name: '', bank: '', balance: '', kind: 'current', style: styles[D().accounts.length % styles.length], lastFour: '', includeInTotal: true };
   },
   title: s => s.existing ? 'Edit account' : 'Add account',
   canSave: s => s.name.trim().length > 0,
   render(s) {
-    const preview = { ...s, name: s.name || 'Account name', bank: s.bank || 'Bank', balance: parseMoney(s.balance) };
+    const preview = { ...s, name: s.name || 'Account name', bank: s.bank || 'Bank', balance: parseMoney(s.balance) - (s.held || 0) };
     return `
       <div class="preview" style="pointer-events:none">${accCard(preview)}</div>
       <div class="form">
         ${field('Name', textInput('name', s.name, 'e.g. Everyday', 'autocapitalize="words" data-live'))}
         ${field('Bank', textInput('bank', s.bank, 'e.g. Sparkasse', 'autocapitalize="words" data-live'))}
-        ${field(s.existing ? 'Balance' : 'Current balance', `<input data-bind="balance" data-live inputmode="decimal" value="${esc(s.balance)}" placeholder="0.00">`)}
+        ${field(s.held ? 'Balance in bank' : s.existing ? 'Balance' : 'Current balance', `<input data-bind="balance" data-live inputmode="decimal" value="${esc(s.balance)}" placeholder="0.00">`)}
         ${field('Last 4 digits', `<input data-bind="lastFour" data-live inputmode="numeric" maxlength="4" value="${esc(s.lastFour)}" placeholder="Optional">`)}
         ${field('Type', select('kind', Object.entries(ACCOUNT_KINDS).map(([k, v]) => [k, v.title]), s.kind, true))}
         ${field('Count in total', toggle('includeInTotal', s.includeInTotal !== false))}
       </div>
+      ${s.held ? `<div class="form-note">Type what your bank app shows. ${money(s.held)} of it is set aside in funds.</div>` : ''}
       <div class="hscroll" style="padding-bottom:0">${BANKS.map(b => `<button class="chip tap ${s.bank === b ? 'on' : ''}" data-act="set" data-key="bank" data-value="${b}">${b}</button>`).join('')}</div>
       <div><div class="form-label">Card colour</div><div class="card">${swatches('style', s.style)}</div></div>
       ${s.existing ? `<button class="danger-btn tap" data-act="delete-account" data-id="${s.id}">Delete account</button>` : ''}`;
@@ -137,7 +148,7 @@ app.sheets.account = {
   onInput(s, key, body) {
     if (key === 'lastFour') s.lastFour = s.lastFour.replace(/\D/g, '').slice(0, 4);
     // Live-update the preview card without re-rendering the form (keeps the keyboard up).
-    const preview = { ...s, name: s.name || 'Account name', bank: s.bank || 'Bank', balance: parseMoney(s.balance) };
+    const preview = { ...s, name: s.name || 'Account name', bank: s.bank || 'Bank', balance: parseMoney(s.balance) - (s.held || 0) };
     body.querySelector('.preview').innerHTML = accCard(preview);
   },
   onSet(s, key) { if (key === 'bank' && s.bank === 'Cash') s.kind = 'cash'; },
@@ -145,7 +156,7 @@ app.sheets.account = {
   save(s) {
     const a = {
       id: s.existing ? s.id : uid(), name: s.name.trim(), bank: s.bank.trim() || ACCOUNT_KINDS[s.kind].title,
-      balance: parseMoney(s.balance), kind: s.kind, style: s.style, lastFour: s.lastFour, includeInTotal: s.includeInTotal !== false,
+      balance: Math.round((parseMoney(s.balance) - (s.held || 0)) * 100) / 100, kind: s.kind, style: s.style, lastFour: s.lastFour, includeInTotal: s.includeInTotal !== false,
     };
     const i = D().accounts.findIndex(x => x.id === a.id);
     if (i >= 0) D().accounts[i] = a; else D().accounts.push(a);
@@ -395,61 +406,85 @@ app.actions['bill-preset'] = d => {
   Object.assign(app.sheet.state, { name: d.name, amount: editText(+d.amount), category: d.cat, frequency: d.freq });
 };
 
-// ---------- Vault (savings goal) ----------
+// ---------- Funds (money set aside) ----------
 
 const EMOJIS = ['🎯', '🏝️', '💻', '📱', '🛟', '🎓', '🚗', '✈️', '🎧', '🏠', '🎁', '👟', '🎮', '📚', '🚲', '💍'];
 
+// Live "€x available" line under an amount; red when it's more than there is.
+const limitNote = (v, max, what) => `<span class="${v > max ? 'neg' : 'muted'}">${v > max ? `Only ${money(max, { hide: false })} ${what}` : `${money(max, { hide: false })} ${what}`}</span>`;
+const accMax = id => (id ? Math.max(M.account(id)?.balance ?? 0, 0) : Infinity);
+const accNote = (v, id) => (id ? limitNote(v, accMax(id), 'available') : '<span class="muted">Your account balances stay the same.</span>');
+
 app.sheets.goal = {
   init(p) {
-    const g = p.id ? D().goals.find(x => x.id === p.id) : null;
+    const g = p.id ? M.fund(p.id) : null;
     if (g) return { ...g, existing: true, target: editText(g.target), hasDeadline: !!g.deadline, deadline: toDateInput(g.deadline || M.addMonths(new Date(), 6)) };
-    return { name: '', emoji: '🎯', target: '', hasDeadline: false, deadline: toDateInput(M.addMonths(new Date(), 6)), style: 'mint', saved: 0 };
+    return { name: '', emoji: '🎯', start: '', accountID: D().accounts[0]?.id ?? '', target: '', hasDeadline: false, deadline: toDateInput(M.addMonths(new Date(), 6)), style: 'mint' };
   },
-  title: s => s.existing ? 'Edit vault' : 'New vault',
-  canSave: s => s.name.trim() && parseMoney(s.target) > 0,
+  title: s => s.existing ? 'Edit fund' : 'New fund',
+  canSave: s => s.name.trim() && (s.existing || parseMoney(s.start) <= accMax(s.accountID)),
   render(s) {
     return `
       <div style="text-align:center;font-size:54px">${s.emoji}</div>
       <div class="form">
         ${field('Name', textInput('name', s.name, 'e.g. Summer trip', 'autocapitalize="words"'))}
-        ${field('Target', moneyInput('target', s.target))}
+        ${s.existing ? '' : field('Put in now', moneyInput('start', s.start)) + field('Take from', select('accountID', accountOptions('Not from an account'), s.accountID, true))}
+      </div>
+      ${s.existing ? '' : `<div class="form-note" id="fund-note">${accNote(parseMoney(s.start), s.accountID)}</div>`}
+      <div class="form">
+        ${field('Target (optional)', moneyInput('target', s.target))}
         ${field('Deadline', toggle('hasDeadline', s.hasDeadline, true))}
         ${s.hasDeadline ? field('Reach it by', `<input type="date" data-bind="deadline" value="${s.deadline}">`) : ''}
       </div>
       <div><div class="form-label">Icon</div><div class="card emoji-grid">${EMOJIS.map(e => `<button class="tap ${e === s.emoji ? 'on' : ''}" data-act="set" data-key="emoji" data-value="${e}">${e}</button>`).join('')}</div></div>
       <div><div class="form-label">Colour</div><div class="card">${swatches('style', s.style)}</div></div>`;
   },
+  onInput(s, key, body) { if (key === 'start') body.querySelector('#fund-note').innerHTML = accNote(parseMoney(s.start), s.accountID); },
   save(s) {
-    const g = { id: s.id || uid(), name: s.name.trim(), emoji: s.emoji, target: parseMoney(s.target), saved: s.saved || 0,
-      deadline: s.hasDeadline ? new Date(s.deadline + 'T00:00').toISOString() : null, style: s.style };
-    const i = D().goals.findIndex(x => x.id === g.id);
-    if (i >= 0) D().goals[i] = g; else D().goals.push(g);
-    toast('Vault saved');
+    const info = { name: s.name.trim(), emoji: s.emoji, target: parseMoney(s.target),
+      deadline: s.hasDeadline && s.deadline ? new Date(s.deadline + 'T00:00').toISOString() : null, style: s.style };
+    const g = s.existing && M.fund(s.id);
+    if (g) Object.assign(g, info);
+    else {
+      const id = uid();
+      D().goals.push({ id, ...info, saved: 0, parts: {} });
+      M.moveFund(id, 'in', parseMoney(s.start), s.accountID);
+    }
+    toast(g ? 'Fund updated' : 'Fund created', s.emoji);
   },
 };
 
+const fundMax = s => (s.mode === 'in' ? accMax(s.accountID) : M.fund(s.id)?.saved ?? 0);
+const fundNote = s => (s.mode === 'in' ? accNote(parseMoney(s.amount), s.accountID) : limitNote(parseMoney(s.amount), fundMax(s), 'in this fund'));
+
 app.sheets.fund = {
-  init(p) { return { id: p.id, mode: 'add', amount: '', accountID: D().accounts[0]?.id ?? '' }; },
-  title: () => 'Vault',
-  saveLabel: 'Done',
-  canSave: s => parseMoney(s.amount) > 0,
+  init(p) {
+    const mode = p.type === 'out' ? 'out' : 'in';
+    const parts = M.fund(p.id).parts;
+    const biggest = Object.keys(parts).filter(id => M.account(id)).sort((a, b) => parts[b] - parts[a])[0];
+    return { id: p.id, mode, amount: '', accountID: (mode === 'out' && biggest) || (D().accounts[0]?.id ?? '') };
+  },
+  title: s => s.mode === 'in' ? 'Add money' : 'Take money out',
+  canSave: s => parseMoney(s.amount) > 0 && parseMoney(s.amount) <= fundMax(s),
   render(s) {
-    const g = D().goals.find(x => x.id === s.id);
+    const g = M.fund(s.id);
+    if (!g) return '<div class="form-note">This fund no longer exists.</div>';
+    const quick = s.mode === 'in' ? [5, 10, 25, 50].map(v => [v, money(v, { hide: false, decimals: false })]) : [[g.saved, 'Everything']];
     return `
       <div style="text-align:center"><div style="font-size:54px">${g.emoji}</div><b style="font-size:20px">${esc(g.name)}</b>
-        <div class="muted small" style="margin-top:4px">${money(g.saved)} of ${money(g.target)}</div></div>
-      ${segmented('fund', [{ value: 'add', label: 'Add money' }, { value: 'withdraw', label: 'Withdraw' }], s.mode, 'set', 'data-key="mode"')}
+        <div class="muted small" style="margin-top:4px">${money(g.saved)}${g.target > 0 ? ` of ${money(g.target)}` : ' in this fund'}</div></div>
       ${amountField('amount', s.amount)}
-      <div class="row" style="gap:8px">${[5, 10, 25, 50].map(v => `<button class="chip tap grow" data-act="set" data-key="amount" data-value="${v}">${money(v, { hide: false, decimals: false })}</button>`).join('')}</div>
-      <div class="form">${field(s.mode === 'add' ? 'Take from' : 'Send to', select('accountID', accountOptions('Nowhere (just track)'), s.accountID))}</div>`;
+      <div class="small" id="fund-note" style="text-align:center">${fundNote(s)}</div>
+      <div class="row" style="gap:8px">${quick.map(([v, l]) => `<button class="chip tap grow" data-act="set" data-key="amount" data-value="${v}">${l}</button>`).join('')}</div>
+      <div class="form">${field(s.mode === 'in' ? 'Take from' : 'Put back into', select('accountID', accountOptions('Not an account'), s.accountID, true))}</div>`;
   },
-  mount: focusAmount,
+  onInput(s, key, body) { if (key === 'amount') body.querySelector('#fund-note').innerHTML = fundNote(s); },
+  mount: (body, s) => { if (!s.amount) focusAmount(body); },
   save(s) {
-    const g = D().goals.find(x => x.id === s.id);
-    const v = parseMoney(s.amount);
-    M.fundGoal(s.id, s.mode === 'add' ? v : -Math.min(v, g.saved), s.accountID || null);
-    const done = g.saved >= g.target;
-    toast(done ? 'Goal reached! 🎉' : s.mode === 'add' ? `Added to ${g.name}` : 'Withdrawn', done ? '🏆' : '✓');
+    const g = M.fund(s.id), was = g.saved;
+    M.moveFund(s.id, s.mode, parseMoney(s.amount), s.accountID);
+    const reached = g.target > 0 && was < g.target && g.saved >= g.target;
+    toast(reached ? 'Target reached! 🎉' : s.mode === 'in' ? `Set aside in ${g.name}` : 'Back in your balance', reached ? '🏆' : s.mode === 'in' ? '🔒' : '✓');
   },
 };
 

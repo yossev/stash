@@ -110,6 +110,20 @@ document.addEventListener('click', e => {
   if (SHEET_RERENDER.has(el.dataset.act) && el.closest('#sheets')) renderSheet();
 });
 
+function askDeleteFund(g) {
+  const remove = acc => () => {
+    M.deleteFund(g.id, acc);
+    const stack = app.stacks[app.tab], top = stack[stack.length - 1];
+    if (top.view === 'fund' && top.params.id === g.id) pop();
+    store.save(); toast('Fund deleted', '🗑️');
+  };
+  const left = money(g.saved, { hide: false });
+  actionSheet(g.saved > 0 ? { title: `Delete ${g.name}?`, message: `There's still ${left} in it. Where should it go?`, actions: [
+    ...D().accounts.map(a => ({ label: `Put it back into ${a.name}`, run: remove(a.id) })),
+    { label: "Delete and don't put it back", role: 'destructive', run: remove(null) }] }
+    : { title: `Delete ${g.name}?`, message: 'Things you bought from it stay in your spending.', actions: [{ label: 'Delete fund', role: 'destructive', run: remove(null) }] });
+}
+
 Object.assign(app.actions, {
   back: () => pop(),
   tab: d => switchTab(d.tab),
@@ -185,7 +199,7 @@ Object.assign(app.actions, {
     toast(`${THEMES[d.theme].name} theme`, THEMES[d.theme].emoji);
   },
   'dismiss-install': () => { D().settings.installHintDismissed = true; store.save(); },
-  'plan-add': d => openSheet({ budgets: 'budget', bills: 'bill', vaults: 'goal', split: 'iou', wishlist: 'wish' }[d.section]),
+  'plan-add': d => openSheet({ budgets: 'budget', bills: 'bill', funds: 'goal', split: 'iou', wishlist: 'wish' }[d.section]),
   'bill-menu': d => {
     const b = D().bills.find(x => x.id === d.id);
     actionSheet({ title: b.name, message: `${money(b.amount, { hide: false })} · due ${M.relativeDay(b.nextDue)}`, actions: [
@@ -208,12 +222,29 @@ Object.assign(app.actions, {
     actionSheet({ title: `${w.emoji} ${w.name}`, actions });
   },
   'goal-menu': d => {
-    const g = D().goals.find(x => x.id === d.id);
+    const g = M.fund(d.id);
     actionSheet({ title: `${g.emoji} ${g.name}`, actions: [
-      { label: 'Add money', run: () => openSheet('fund', { id: g.id }) },
-      { label: 'Edit vault', run: () => openSheet('goal', { id: g.id }) },
-      { label: 'Delete vault', role: 'destructive', run: () => { D().goals = D().goals.filter(x => x.id !== g.id); store.save(); toast('Deleted', '🗑️'); } },
+      { label: 'Add money', run: () => openSheet('fund', { id: g.id, type: 'in' }) },
+      { label: 'Edit fund', run: () => openSheet('goal', { id: g.id }) },
+      { label: 'Delete fund', role: 'destructive', run: () => setTimeout(() => askDeleteFund(g), 350) },
     ] });
+  },
+  'fund-spend': d => {
+    if (!(M.fund(d.id).saved > 0)) return toast('This fund is empty', '🔒');
+    openSheet('tx', { type: 'expense', fund: d.id, category: 'shopping' });
+  },
+  'fund-out': d => {
+    const g = M.fund(d.id);
+    if (!(g.saved > 0)) return toast('This fund is empty', '🔒');
+    actionSheet({ title: `Take money out of ${g.name}?`, message: "You set it aside so you wouldn't spend it. It'll count in your balance again.", actions: [
+      { label: 'Yes, take money out', run: () => openSheet('fund', { id: g.id, type: 'out' }) }] });
+  },
+  'fund-tx': d => {
+    const t = D().transactions.find(x => x.id === d.id);
+    const ok = M.canUndo(t);
+    actionSheet({ title: t.title, message: `${money(t.amount)} · ${new Date(t.date).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}` +
+      (ok ? '' : M.fund(t.fundID) ? ". Can't be undone because that money has already left the fund or its account is gone." : '. This fund was deleted.'),
+      actions: ok ? [{ label: 'Undo this move', role: 'destructive', run: () => { M.deleteTx(t.id); store.save(); toast('Undone', '↩️'); } }] : [] });
   },
   'iou-menu': d => {
     const i = D().ious.find(x => x.id === d.id);
@@ -233,13 +264,13 @@ Object.assign(app.actions, {
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [['Date', 'Title', 'Type', 'Category', 'Account', 'Amount', 'Note']].concat(D().transactions.map(t => [
       new Date(t.date).toISOString(), t.title, t.type, CATS[t.category].title, M.account(t.accountID)?.name ?? '',
-      (t.type === 'income' ? t.amount : -t.amount).toFixed(2), t.note]));
+      (t.type === 'income' || t.dir === 'out' ? t.amount : -t.amount).toFixed(2), t.note]));
     shareFile(rows.map(r => r.map(q).join(',')).join('\n'), 'Stash-transactions.csv', 'text/csv');
   },
   backup: () => { D().settings.lastBackup = new Date().toISOString(); store.save(); shareFile(JSON.stringify(D(), null, 2), `Stash-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json'); },
   sample: () => actionSheet({ title: 'Replace your data with sample data?', message: 'Your current data will be replaced.', actions: [
     { label: 'Load sample data', role: 'destructive', run: () => { M.loadSampleData(); toast('Sample data loaded', '🪄'); } }] }),
-  erase: () => actionSheet({ title: 'Erase everything?', message: "Accounts, transactions, budgets, bills, vaults and IOUs will be deleted. This can't be undone.", actions: [
+  erase: () => actionSheet({ title: 'Erase everything?', message: "Accounts, transactions, budgets, bills, funds and IOUs will be deleted. This can't be undone.", actions: [
     { label: 'Erase all data', role: 'destructive', run: () => { M.resetAll(); toast('All data erased', '🗑️'); } }] }),
 });
 
@@ -443,6 +474,7 @@ const SHORTCUTS = [
   ['I', 'New income', () => openSheet('tx', { type: 'income' })],
   ['T', 'Move money between accounts', () => openSheet('tx', { type: 'transfer' })],
   ['A', 'Can I afford it?', () => openSheet('afford')],
+  ['F', 'New fund', () => openSheet('goal')],
   ['W', 'Add to wishlist', () => openSheet('wish')],
   ['/', 'Search transactions', () => {
     goTab('home');

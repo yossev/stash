@@ -535,3 +535,12 @@ kbd { display: none; font: 600 11px ui-monospace, Menlo, monospace; padding: 2px
 [data-theme="rosegold"] .card, [data-theme="desert"] .card { border-color: color-mix(in srgb, var(--accent) 12%, transparent); }
 [data-theme="midnight"] .glow::after { content: ''; position: absolute; inset: 0;
   background-image: radial-gradient(1px 1px at 20% 35%, #fff, transparent), radial-gradient(1px 1px at 70% 20%, #fff, transparent), radial-gradient(1.5px 1.5px at 45% 70%, #cfe0ff, transparent), radial-gradient(1px 1px at 88% 64%, #fff, transparent); }
+
+/* ---------- Funds ---------- */
+.funds-line { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.hero .funds-line { display: flex; margin-left: auto; margin-right: auto; }
+.fund-mini { width: 164px; height: 124px; flex: none; align-items: flex-start; padding: 14px; }
+.add-card.fund-add { height: 124px; }
+.fund-hero { align-items: center; text-align: center; padding: 22px 18px; }
+.quick.three { grid-template-columns: repeat(3, 1fr); }
+.acc-card .in-bank { font-size: 12px; font-weight: 600; opacity: 0.8; margin-top: 2px; }
